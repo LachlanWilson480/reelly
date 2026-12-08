@@ -40,6 +40,7 @@ import Icon from '@/components/Icon'
 import MusicLibrary, { type PickedTrack } from '@/components/MusicLibrary'
 import OverviewPanel from '@/components/OverviewPanel'
 import CarouselCard, { carouselBtn } from '@/components/CarouselCard'
+import CarouselCaptionAI from '@/components/CarouselCaptionAI'
 import { BADGE_SPOT, BADGE_SRC, BADGE_RATIO } from '@/lib/madeWithBadge'
 import { creatorActive } from '@/lib/creatorAccount'
 type Profile = {
@@ -6492,7 +6493,7 @@ export default function DashboardPage() {
     { id: 'filming', label: 'Filming' },
     { id: 'aiuploads', label: 'AI Editor For Generated Idea' },
     { id: 'uploads', label: 'AI Editor For Any Video' },
-    { id: 'carousel', label: 'Carousel Reels' },
+    { id: 'carousel', label: 'Carousel images' },
     { id: 'script', label: 'Script Generator' },
     { id: 'scheduler', label: 'Scheduler' },
     { id: 'library', label: 'Clip Library' },
@@ -6756,7 +6757,7 @@ export default function DashboardPage() {
               </button>
               {openDropdown === 'create' && typeof document !== 'undefined' && createPortal(
                 <div data-dropdown data-tour="create-menu" onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', top: (createBtnRef.current?.getBoundingClientRect().bottom ?? 48) + 4, left: Math.max(8, Math.min(createBtnRef.current?.getBoundingClientRect().left ?? 0, (typeof window !== 'undefined' ? window.innerWidth : 360) - 268)), background: 'var(--sand)', border: '1px solid var(--line)', borderRadius: 4, padding: '6px', zIndex: 1000, minWidth: 180, width: 'max-content', maxWidth: 'calc(100vw - 16px)', boxShadow: 'none' }}>
-                  {[{ id: 'ideas', label: 'Content Ideas' }, { id: 'script', label: 'Script Generator' }, { id: 'carousel', label: 'Carousel Reels', pro: true }].map((item) => (
+                  {[{ id: 'ideas', label: 'Content Ideas' }, { id: 'script', label: 'Script Generator' }, { id: 'carousel', label: 'Carousel images', pro: true }].map((item) => (
                     <button key={item.id} data-tour={`menu-item-${item.id}`} onClick={() => { setTab(item.id as Tab); setOpenDropdown(null) }} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', textAlign: 'left', background: tab === item.id ? 'rgba(255,106,77,0.08)' : 'none', border: 'none', borderRadius: 4, padding: '9px 12px', fontSize: 13, fontWeight: tab === item.id ? 600 : 400, color: tab === item.id ? 'var(--coral)' : 'var(--ink)', cursor: 'pointer', fontFamily: "var(--font-geist-sans), 'Inter', sans-serif" }}>
                       {item.label}{(item as {pro?: boolean}).pro && !isProPlan ? <span style={{ fontSize: 11, color: 'var(--coral)' }}>Pro</span> : ''}
                     </button>
@@ -7473,8 +7474,8 @@ export default function DashboardPage() {
 
           {tab === 'carousel' && !isProPlan && (
             <div style={{ background: 'var(--sand)', borderRadius: 4, padding: '48px', textAlign: 'center' }}>
-              <h3 style={{ fontFamily: "var(--font-geist-sans), 'Inter', sans-serif", fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Carousel Posts</h3>
-              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 20 }}>Carousel posts are available on the Pro plan.</p>
+              <h3 style={{ fontFamily: "var(--font-geist-sans), 'Inter', sans-serif", fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Carousel images</h3>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 20 }}>Carousel images are available on the Pro plan.</p>
               <a href="/plans" style={{ fontSize: 13, color: '#fff', background: 'var(--coral)', padding: '10px 18px', borderRadius: 4, fontWeight: 600, textDecoration: 'none' }}>Upgrade to Pro</a>
             </div>
           )}
@@ -7545,12 +7546,17 @@ export default function DashboardPage() {
                   </div>
                 )}
 
-                <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, display: 'block' }}>Caption (optional)</label>
+                <div style={{ marginBottom: 16 }}>
+                  <CarouselCaptionAI getPictures={async () => carouselFiles} onUse={setCarouselCaption} disabled={savingCarousel || carouselFiles.length === 0} />
+                </div>
+
+                <label htmlFor="carousel-caption" style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, display: 'block' }}>Caption (optional)</label>
                 <textarea
+                  id="carousel-caption"
                   value={carouselCaption}
                   onChange={(e) => setCarouselCaption(e.target.value)}
-                  rows={2}
-                  placeholder="Write a caption for this carousel..."
+                  rows={carouselCaption.length > 140 ? 6 : 3}
+                  placeholder="Write your own, or use one the AI wrote above"
                   style={{ width: '100%', padding: '10px 12px', borderRadius: 4, border: '1px solid var(--line)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 13, fontFamily: "var(--font-geist-sans), 'Inter', sans-serif", resize: 'vertical', boxSizing: 'border-box', marginBottom: 16 }}
                 />
 

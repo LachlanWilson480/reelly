@@ -12,6 +12,7 @@ import Icon from '@/components/Icon'
 import { FaWhatsapp, FaFacebook, FaLinkedin, FaXTwitter, FaEnvelope, FaLink, FaRegCopy } from 'react-icons/fa6'
 import CollapsibleBox from '@/components/CollapsibleBox'
 import CarouselCard, { carouselBtn } from '@/components/CarouselCard'
+import { META_COMPOSER, copyText, saveBlob, openTab } from '@/lib/postHelp'
 import Dropdown from '@/components/Dropdown'
 import DatePicker from '@/components/DatePicker'
 import TikTokSettings from '@/components/TikTokSettings'
@@ -238,7 +239,7 @@ export default function SchedulerTab({ userId, carousels, isFree = false, onDele
   const groups = [
     { key: 'idea', title: 'Generated idea videos', noun: 'video', items: shown.filter((r) => kindOf(r) === 'idea') },
     { key: 'script', title: 'Script generated videos', noun: 'video', items: shown.filter((r) => kindOf(r) === 'script') },
-    { key: 'reels', title: 'Carousel posts', noun: 'carousel', items: [] as Render[] },
+    { key: 'reels', title: 'Carousel images', noun: 'carousel', items: [] as Render[] },
     { key: 'other', title: 'Other videos', noun: 'video', items: shown.filter((r) => kindOf(r) === 'other') },
   ].map((g) => ({ ...g, count: g.key === 'reels' ? carousels.length : g.items.length })).filter((g) => g.count > 0)
 
@@ -389,7 +390,7 @@ export default function SchedulerTab({ userId, carousels, isFree = false, onDele
           <CollapsibleBox key={g.key} title={g.title} summary={`${g.count} ${g.noun}${g.count === 1 ? '' : 's'}`} defaultOpen={gi === 0}>
             {g.key === 'reels' ? (
               <>
-                <p style={small}>Download the pictures and post them from your phone in the same order.</p>
+                <p style={small}>Share the pictures straight to Instagram or Facebook, or download them. They stay in this order.</p>
                 {carousels.map((c, ci) => <CarouselCard key={c.id} c={c} index={carousels.length - 1 - ci} onDelete={onDeleteCarousel ? () => onDeleteCarousel(c.id) : undefined} />)}
               </>
             ) : g.items.map((r) => (
@@ -771,17 +772,35 @@ function SharePanel({ id, url, title, caption, copied, onCopy, onClose }: {
     if (!file) return
     try { await navigator.share({ files: [file], title, text: caption || title }); setSent(true) } catch { /* closed the share sheet */ }
   }
+  // Shared links open the video on Reelezy's own page (www.reelezy.com.au/v/...), not the long storage address
+  const pageUrl = typeof window !== 'undefined' ? `${window.location.origin}/v/${id}` : url
   const shareLink = async () => {
-    try { await navigator.share({ title, text: title, url }) } catch { /* closed the share sheet */ }
+    try { await navigator.share({ title, text: title, url: pageUrl }) } catch { /* closed the share sheet */ }
   }
 
-  const msg = encodeURIComponent(`${title}\n${url}`)
+  // Facebook's share button always posts as yourself. To post as your business, Meta Business Suite lets you pick
+  // the Page (and its Instagram). It cannot be handed the video, so the video is saved and the caption copied first.
+  const [meta, setMeta] = useState<'' | 'busy' | 'done' | 'failed' | 'blocked'>('')
+  const postAsBusiness = async () => {
+    const opened = openTab(META_COMPOSER)
+    setMeta('busy')
+    if (caption) await copyText(caption)
+    try {
+      const blob: Blob = file ? file : await fetch(url).then((r) => { if (!r.ok) throw new Error('fetch failed'); return r.blob() })
+      const name = (cleanString(title).replace(/[^\w\s-]/g, '').trim().slice(0, 60) || 'reelezy-video').replace(/\s+/g, '-')
+      saveBlob(blob, `${name}.mp4`)
+      setMeta('done')
+    } catch { setMeta('failed') }
+    if (!opened) setMeta((m) => (m === 'failed' ? m : 'blocked'))
+  }
+
+  const msg = encodeURIComponent(`${title}\n${pageUrl}`)
   // Each app's own icon in its own colour, so people can spot the one they want
   const links = [
     { label: 'WhatsApp', icon: <FaWhatsapp color="#25D366" />, href: `https://wa.me/?text=${msg}` },
-    { label: 'Facebook', icon: <FaFacebook color="#0866FF" />, href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}` },
-    { label: 'LinkedIn', icon: <FaLinkedin color="#0A66C2" />, href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(url)}` },
-    { label: 'X', icon: <FaXTwitter />, href: `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(url)}` },
+    { label: 'Facebook profile', icon: <FaFacebook color="#0866FF" />, href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(pageUrl)}` },
+    { label: 'LinkedIn', icon: <FaLinkedin color="#0A66C2" />, href: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(pageUrl)}` },
+    { label: 'X', icon: <FaXTwitter />, href: `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(pageUrl)}` },
     { label: 'Email', icon: <FaEnvelope color="var(--text-secondary)" />, href: `mailto:?subject=${encodeURIComponent(title)}&body=${msg}` },
   ]
   const chip: React.CSSProperties = { fontSize: 13, fontWeight: 600, color: 'var(--ink)', textDecoration: 'none', padding: '8px 14px', borderRadius: 999, background: 'var(--sand)', border: '1px solid var(--line)', cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center', gap: 6 }
@@ -803,16 +822,23 @@ function SharePanel({ id, url, title, caption, copied, onCopy, onClose }: {
       )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" style={chip} onClick={() => onCopy(url, `${id}-link`)}>{copied === `${id}-link` ? <TickIcon /> : <span aria-hidden style={{ display: 'inline-flex', fontSize: 14 }}><FaLink /></span>}{copied === `${id}-link` ? 'Link copied' : 'Copy link'}</button>
+        <button type="button" style={chip} onClick={() => onCopy(pageUrl, `${id}-link`)}>{copied === `${id}-link` ? <TickIcon /> : <span aria-hidden style={{ display: 'inline-flex', fontSize: 14 }}><FaLink /></span>}{copied === `${id}-link` ? 'Link copied' : 'Copy link'}</button>
         {caption && <button type="button" style={chip} onClick={() => onCopy(caption, `${id}-cap`)}>{copied === `${id}-cap` ? <TickIcon /> : <span aria-hidden style={{ display: 'inline-flex', fontSize: 14 }}><FaRegCopy /></span>}{copied === `${id}-cap` ? 'Caption copied' : 'Copy caption'}</button>}
         {prep === 'none' && canSendFile && <button type="button" style={chip} onClick={shareLink}>More options</button>}
+        <button type="button" style={chip} onClick={postAsBusiness} disabled={meta === 'busy'}><span aria-hidden style={{ display: 'inline-flex', fontSize: 16 }}><FaFacebook color="#0866FF" /></span>Facebook Page or Instagram</button>
         {links.map((l) => (
           <a key={l.label} href={l.href} target={l.href.startsWith('http') ? '_blank' : undefined} rel="noreferrer" style={chip}><span aria-hidden style={{ display: 'inline-flex', fontSize: 16 }}>{l.icon}</span>{l.label}</a>
         ))}
       </div>
-      {prep === 'none' && (
-        <p style={{ ...small, margin: 0 }}>To post it on Instagram or TikTok, open Reelezy on your phone and tap Share there, or download the video and upload it.</p>
+      {meta && (
+        <p role="status" style={{ ...small, margin: 0, color: meta === 'failed' ? '#D92D20' : 'var(--ink)' }}>
+          {meta === 'blocked' ? <>Your browser stopped the new tab. <a href={META_COMPOSER} target="_blank" rel="noreferrer" style={{ color: 'var(--coral)', fontWeight: 600 }}>Open Meta Business Suite</a>, pick your Page, add the video from your Downloads{caption ? ' and paste the caption' : ''}.</> : meta === 'busy' ? 'Saving the video...' : meta === 'failed' ? 'Could not save the video. Use Download, then add it in Meta Business Suite.' : `Meta Business Suite is open in a new tab. Pick your business Page (and Instagram) at the top, add the video from your Downloads${caption ? ' and paste the caption, it is already copied' : ''}.`}
+        </p>
       )}
+      <p style={{ ...small, margin: 0 }}>
+        Facebook profile shares a link as you, not your business. To post as your business, use Facebook Page or Instagram.
+        {prep === 'none' ? ' On a phone, Send the video puts it straight into Instagram, TikTok or Facebook.' : ''}
+      </p>
     </div>
   )
 }
