@@ -9,6 +9,7 @@ import { CURRENCY_PRICES, PLAN_COPY } from '@/lib/pricing'
 import { useCurrency } from '@/lib/useCurrency'
 import './landing.css'
 import Icon from '@/components/Icon'
+import { HERO_FILMING, HERO_SCREEN, BUSINESS_TILES, STEP_PHOTOS, FINAL_PHOTO } from '@/lib/homePhotos'
 
 const Points = ({ items }: { items: readonly string[] }) => (
   <ul className="lp-list">
@@ -144,53 +145,75 @@ export default function HomePage() {
           </div>
 
           <div className="lp-stage">
-            <div className="hp-phone" aria-hidden="true">
-              <div className="hp-notch" />
-              <div className="hp-screen">
-                {heroStep === 0 && (
-                  <div className="hp-s hp-film" key="film">
-                    <div className="hp-subject"><span className="hp-head" /><span className="hp-shoulders" /></div>
-                    <div className="hp-prompter">
-                      <p className="hp-line">{phoneLines[0]}</p>
-                      <p className="hp-line hp-line-on">{phoneLines[1]}</p>
-                      <p className="hp-line">{phoneLines[2]}</p>
-                    </div>
-                    <div className="hp-rec"><span className="hp-rec-dot" />REC</div>
-                    <div className="hp-clips">Clip 2 of 3</div>
-                    <div className="hp-shutter"><span /></div>
-                  </div>
-                )}
-                {heroStep === 1 && (
-                  <div className="hp-s hp-film" key="edit">
-                    <div className="hp-subject hp-dim"><span className="hp-head" /><span className="hp-shoulders" /></div>
-                    <div className="hp-bar-top">Preview</div>
-                    <div className="hp-caption">Booking slots <b>open</b> this week</div>
-                    <div className="hp-chips"><span>Captions</span><span>Music</span><span>Pauses cut</span></div>
-                    <div className="hp-progress"><span /></div>
-                  </div>
-                )}
-                {heroStep === 2 && (
-                  <div className="hp-s hp-post" key="export">
-                    <p className="hp-title">Finishing your reel</p>
-                    {exportRows.map((name, i) => (
-                      <div key={name} className="hp-plat" style={{ animationDelay: `${i * 160}ms` }}>
-                        <span>{name}</span>
-                        <i style={{ animationDelay: `${i * 160 + 200}ms` }} />
-                        <b style={{ animationDelay: `${i * 160 + 900}ms` }}>Done</b>
+            <div className="hx">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="hx-photo" src={HERO_FILMING.src} alt={HERO_FILMING.alt} width={600} height={750} fetchPriority="high" />
+              <div className="hp-phone hx-phone" aria-hidden="true">
+                <div className="hp-notch" />
+                <div className="hp-screen">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img className="hx-shot" src={HERO_SCREEN.src} alt="" width={540} height={960} />
+                  {heroStep === 0 && (
+                    <div className="hp-s" key="film">
+                      <div className="hp-prompter">
+                        <p className="hp-line">{phoneLines[0]}</p>
+                        <p className="hp-line hp-line-on">{phoneLines[1]}</p>
+                        <p className="hp-line">{phoneLines[2]}</p>
                       </div>
-                    ))}
-                  </div>
-                )}
+                      <div className="hp-rec"><span className="hp-rec-dot" />REC</div>
+                      <div className="hp-clips">Clip 2 of 3</div>
+                      <div className="hp-shutter"><span /></div>
+                    </div>
+                  )}
+                  {heroStep === 1 && (
+                    <div className="hp-s hx-edit" key="edit">
+                      <div className="hp-bar-top">Preview</div>
+                      <div className="hp-caption">The fringe fix <b>everyone</b> asks for</div>
+                      <div className="hp-chips"><span>Captions</span><span>Music</span><span>Pauses cut</span></div>
+                      <div className="hp-progress"><span /></div>
+                    </div>
+                  )}
+                  {heroStep === 2 && (
+                    <div className="hp-s hx-done" key="export">
+                      <div className="hx-ready">
+                        <p className="hx-ready-t">Your reel is ready</p>
+                        {exportRows.map((name, i) => (
+                          <div key={name} className="hp-plat" style={{ animationDelay: `${i * 140}ms` }}>
+                            <span>{name}</span>
+                            <i style={{ animationDelay: `${i * 140 + 180}ms` }} />
+                            <b style={{ animationDelay: `${i * 140 + 800}ms` }}>Done</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
+              <div className="hx-badge hx-badge-a" aria-hidden="true"><span className="hx-dot" />Script on screen</div>
+              <div className="hx-badge hx-badge-b" aria-hidden="true"><Icon n="check" />Edited for you</div>
             </div>
             <p className="lp-stage-cap" aria-live="off">{heroSteps[heroStep].label}</p>
           </div>
         </div>
       </header>
 
-      <div className="lp-for">
-        <p className="lp-for-in"><b>Made for busy small-business owners:</b> cafés and restaurants, salons and beauty, tradies, makers and market stalls.</p>
-      </div>
+      <section className="lp-types" aria-labelledby="types-h">
+        <div className="lp-wrap">
+          <div className="lp-types-head">
+            <h2 id="types-h" className="lp-h3">Made for busy small businesses</h2>
+            <Link href="/reel-ideas" className="lp-textlink">See reel ideas for 20 types of business</Link>
+          </div>
+          <div className="lp-types-grid">
+            {BUSINESS_TILES.map((t) => (
+              <Link key={t.href} href={t.href} className="lp-type">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={t.src} alt={t.alt} width={480} height={600} loading="lazy" />
+                <span className="lp-type-label">{t.label}<small>Reel ideas</small></span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <section id="how" className="lp-sec lp-anchor">
         <div className="lp-wrap">
@@ -200,13 +223,15 @@ export default function HomePage() {
           </div>
           <div className="lp-steps">
             {steps.map((st, i) => (
-              <div key={st.title} className="lp-step">
+              <div key={st.title} className="lp-step lp-step-photo">
                 <div className="lp-step-head">
                   <p className="lp-num">{i + 1}</p>
                   <h3 className="lp-h3">{st.title}</h3>
                   <p className="lp-sub">{st.desc}</p>
+                  <ul className="lp-list lp-step-list">{st.points.map((x) => <li key={x}>{x}</li>)}</ul>
                 </div>
-                <ul className="lp-list lp-step-list">{st.points.map((x) => <li key={x}>{x}</li>)}</ul>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="lp-step-img" src={STEP_PHOTOS[i].src} alt={STEP_PHOTOS[i].alt} width={720} height={480} loading="lazy" />
               </div>
             ))}
           </div>
@@ -331,10 +356,14 @@ export default function HomePage() {
       </section>
 
       <section className="lp-sec lp-final">
-        <div className="lp-wrap lp-final-in">
-          <h2 className="lp-h2">Start posting consistently</h2>
-          <p className="lp-lead">No credit card required.</p>
-          <Link href="/signup" className="lp-btn">Get started free</Link>
+        <div className="lp-wrap lp-final-split">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="lp-final-img" src={FINAL_PHOTO.src} alt={FINAL_PHOTO.alt} width={720} height={900} loading="lazy" />
+          <div className="lp-final-in">
+            <h2 className="lp-h2">Start posting consistently</h2>
+            <p className="lp-lead">Your first reel in under an hour. No editing skills, no credit card.</p>
+            <Link href="/signup" className="lp-btn">Get started free</Link>
+          </div>
         </div>
       </section>
 
