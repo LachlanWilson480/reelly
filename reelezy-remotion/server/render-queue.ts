@@ -13,6 +13,8 @@ import { burnCaptions } from "./burn-captions";
 import { clipTextSegments } from "./clip-texts";
 import { applyOverlay, type OverlayInput } from "./overlay";
 import { burnCustomCaptions, type CustomCaption, type CustomCaptionStyle } from "./custom-captions";
+import { findFillers, makeEndCard, makeCover, makeFeedCopy, type Polish } from "./polish";
+import { uploadExtraToSupabase } from "./upload-to-supabase";
 
 type ClipInput = {
   src: string;
@@ -62,6 +64,8 @@ type JobData = {
   cutDeadSpace?: boolean;
   // Steady shaky handheld clips
   steady?: boolean;
+  // Cleaner voice, music ducking, filler words cut, wide clips reframed, ending card, cover image, 4:5 copy
+  polish?: Polish;
   crf?: number;
   captionStyle?: CaptionStyle | null;
   captionTextOnly?: boolean;
@@ -77,7 +81,7 @@ type JobData = {
 type JobState =
   | { status: "queued"; data: JobData; cancel: () => void }
   | { status: "in-progress"; progress: number; data: JobData; cancel: () => void }
-  | { status: "completed"; videoUrl: string; durationSeconds: number; data: JobData }
+  | { status: "completed"; videoUrl: string; durationSeconds: number; data: JobData; coverUrl?: string; feedUrl?: string }
   | { status: "failed"; error: string; data: JobData };
 
 // Tells the website the moment a render ends, so it is saved even if nobody has the app open
@@ -125,7 +129,10 @@ export const makeRenderQueue = ({
     const tmpCleanups: (() => void)[] = [];
 
     try {
-      const { clips, musicSrc, originalVolume, musicVolume, outputWidth, outputHeight, cutDeadSpace, captionStyle, captionTextOnly, customCaptions, overlay, watermark, crf, userId, renderId } = job.data;
+      const { clips, musicSrc, originalVolume, musicVolume, outputWidth, outputHeight, cutDeadSpace, captionStyle, captionTextOnly, overlay, watermark, crf, userId, renderId } = job.data;
+      // Text the person placed on the timeline. Moved to match when silences or filler words are cut.
+      let customCaptions = job.data.customCaptions;
+      const polish: Polish = job.data.polish || {};
       // Smart Trim can move these, so they are worked on as copies
       let voiceovers = job.data.voiceovers;
       let overlays = job.data.overlays;
@@ -161,9 +168,12 @@ export const makeRenderQueue = ({
       const readyClips = await Promise.all(
         convertedClips.map(async (clip, i) => {
           // A clip the user trimmed by hand keeps their exact trim, so skip Smart Trim for it
-          if (!cutDeadSpace || customCaptions || clip.trimStart || clip.trimLength) return clip;
-          console.info(`[${jobId}] Step 2: cutting silence from clip`);
-          const { outputPath, cleanup, keep } = await cutSilence(clip.localPath, voiceoverIn(i));
+          if ((!cutDeadSpace && !polish.cutFillers) || clip.trimStart || clip.trimLength) return clip;
+          // "Um"s and "uh"s found by listening to the clip
+          const fillers = polish.cutFillers && process.env.OPENAI_API_KEY ? await findFillers(clip.localPath) : [];
+          if (!cutDeadSpace && fillers.length === 0) return clip;
+          console.info(`[${jobId}] Step 2: cutting ${cutDeadSpace ? 'silence' : ''}${cutDeadSpace && fillers.length ? ' and ' : ''}${fillers.length ? `${fillers.length} filler words` : ''} from clip`);
+          const { outputPath, cleanup, keep } = await cutSilence(clip.localPath, voiceoverIn(i), { remove: fillers, silence: !!cutDeadSpace });
           tmpCleanups.push(cleanup);
           kept[i] = keep;
           return { ...clip, localPath: outputPath, trimStart: undefined };
@@ -184,22 +194,46 @@ export const makeRenderQueue = ({
         if (voiceovers) voiceovers = voiceovers.map((v) => ({ ...v, start: moveTime(v.start) }));
         if (overlays) overlays = overlays.map((o) => ({ ...o, start: moveTime(o.start), end: o.end === null ? null : moveTime(o.end) }));
         if (musicStart > 0) musicStart = moveTime(musicStart);
+        if (customCaptions) {
+          customCaptions = {
+            ...customCaptions,
+            items: customCaptions.items.map((c) => {
+              const start = moveTime(c.start);
+              // Text whose whole stretch was cut still shows for a moment, so nothing typed is lost
+              return { ...c, start, end: Math.max(start + 0.6, moveTime(c.end)) };
+            }),
+          };
+        }
       }
 
       // Step 3: stitch clips + mix music
       setProgress(jobId, 40, job.data, cancel);
       console.info(`[${jobId}] Step 3: stitching clips`);
-      const { httpUrl, cleanup: stitchCleanup, clipSpans } = await stitchClips(
-        job.data.steady ? readyClips.map((c) => ({ ...c, steady: true })) : readyClips,
+      // An ending card goes on as one more clip, so the music carries on under it
+      const card = polish.endCard ? await makeEndCard(polish.endCard, outputWidth, outputHeight) : null;
+      if (card) tmpCleanups.push(card.cleanup);
+      const stitchList = [
+        ...readyClips.map((c) => ({ ...c, steady: !!job.data.steady, cleanVoice: !!polish.cleanVoice, reframe: !!polish.reframe })),
+        ...(card ? [{ src: 'ending-card', localPath: card.path, durationInSeconds: card.seconds }] : []),
+      ];
+      const { httpUrl, cleanup: stitchCleanup, clipSpans: allSpans } = await stitchClips(
+        stitchList,
         musicSrc, // mixed in here so the music is not lost when captions are on
         outputWidth,
         outputHeight,
         port,
         undefined,
         // Voiceover is mixed in before captions are transcribed, so the captions include it
-        { takes: voiceovers, originalVolume, musicVolume, musicStart }
+        { takes: voiceovers, originalVolume, musicVolume, musicStart, duck: !!polish.duckMusic, evenLoudness: !!polish.cleanVoice }
       );
       if (cancelled) throw new Error('Cancelled');
+      // Captions are matched clip by clip, so the ending card is left out of the clip list
+      const clipSpans = card ? allSpans.slice(0, -1) : allSpans;
+      // Overlays the person added stop where the ending card starts (it has its own logo). The Made with Reelezy badge stays.
+      if (card && allSpans.length > 0 && overlays) {
+        const cardStart = allSpans[allSpans.length - 1].start;
+        overlays = overlays.map((o) => (/made-with-reelezy/.test(o.url) ? o : { ...o, end: o.end === null || o.end > cardStart ? cardStart : o.end })).filter((o) => o.end === null || o.end > o.start);
+      }
 
       // Get local file path of stitched video
       const stitchedFileName = httpUrl.split('/renders/')[1];
@@ -338,9 +372,29 @@ export const makeRenderQueue = ({
         }
       }
 
-      jobs.set(jobId, { status: "completed", videoUrl: finalUrl, durationSeconds, data: job.data });
+      // Extras made from the finished video: the cover image and the 4:5 copy for feeds
+      let coverUrl: string | undefined;
+      let feedUrl: string | undefined;
+      const canUpload = !!(userId && renderId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+      if (polish.cover) {
+        const cov = await makeCover(finalPath, polish.cover, durationSeconds, outputWidth, outputHeight);
+        if (cov) {
+          try { coverUrl = canUpload ? await uploadExtraToSupabase(cov.path, userId!, renderId!, 'cover.jpg', 'image/jpeg') : undefined; } catch (e) { console.warn(`[${jobId}] Cover upload failed:`, e); }
+          cov.cleanup();
+        }
+      }
+      if (polish.feedCopy) {
+        setProgress(jobId, 95, job.data, cancel);
+        const feed = await makeFeedCopy(finalPath, outputWidth, outputHeight);
+        if (feed) {
+          try { feedUrl = canUpload ? await uploadExtraToSupabase(feed.path, userId!, renderId!, 'feed.mp4', 'video/mp4') : undefined; } catch (e) { console.warn(`[${jobId}] Feed copy upload failed:`, e); }
+          feed.cleanup();
+        }
+      }
+
+      jobs.set(jobId, { status: "completed", videoUrl: finalUrl, durationSeconds, data: job.data, coverUrl, feedUrl });
       console.info(`[${jobId}] Done: ${finalUrl}`);
-      void notifyCallback(job.data, { status: "done", outputUrl: finalUrl, durationSeconds });
+      void notifyCallback(job.data, { status: "done", outputUrl: finalUrl, durationSeconds, coverUrl, feedUrl });
 
     } catch (error) {
       console.error(`[${jobId}] Render failed:`, error);

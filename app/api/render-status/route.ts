@@ -64,11 +64,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Failed to check render status' }, { status: 500 })
     }
 
-    const { status, progress, outputUrl: rawOutputUrl, durationSeconds, error: renderError } = await pollRes.json()
+    const { status, progress, outputUrl: rawOutputUrl, durationSeconds, coverUrl, feedUrl, error: renderError } = await pollRes.json()
     console.log(`[render-status] renderId=${renderId} status=${status} progress=${progress} outputUrl=${rawOutputUrl}`)
 
     if (status === 'done' || status === 'failed') {
-      await applyRenderResult(renderId, { status, outputUrl: rawOutputUrl, durationSeconds })
+      await applyRenderResult(renderId, { status, outputUrl: rawOutputUrl, durationSeconds, coverUrl: typeof coverUrl === 'string' && /^https:\/\//.test(coverUrl) ? coverUrl : null, feedUrl: typeof feedUrl === 'string' && /^https:\/\//.test(feedUrl) ? feedUrl : null })
     } else {
       await supabaseAdmin.from('renders').update({ status }).eq('id', renderId)
     }

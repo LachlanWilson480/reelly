@@ -138,9 +138,25 @@ async function extractSegments(inputPath: string, segments: Segment[], outputPat
   ]);
 }
 
+// Takes stretches out of the parts being kept (used to cut out "um"s and "uh"s)
+export function subtractSegments(keep: Segment[], remove: Segment[]): Segment[] {
+  let out = keep;
+  for (const r of remove) {
+    const next: Segment[] = [];
+    for (const k of out) {
+      if (r.end <= k.start || r.start >= k.end) { next.push(k); continue; }
+      if (r.start > k.start) next.push({ start: k.start, end: r.start });
+      if (r.end < k.end) next.push({ start: r.end, end: k.end });
+    }
+    out = next;
+  }
+  return out.filter((s) => s.end - s.start > 0.05);
+}
+
 // protect: stretches of this clip (in its own seconds) where a voiceover plays. They count as sound and are never cut.
+// remove: stretches to cut out as well, such as filler words. silence: false keeps the silences and only cuts these.
 // Returns the parts that were kept, so voiceovers and overlays later in the video can be moved to match.
-export async function cutSilence(inputPath: string, protect: Segment[] = []): Promise<{ outputPath: string; cleanup: () => void; keep: Segment[]; duration: number }> {
+export async function cutSilence(inputPath: string, protect: Segment[] = [], opts: { remove?: Segment[]; silence?: boolean } = {}): Promise<{ outputPath: string; cleanup: () => void; keep: Segment[]; duration: number }> {
   const outputPath = path.join(tmpDir, `${randomUUID()}-cut.mp4`);
 
   console.info(`Detecting silence in: ${path.basename(inputPath)}`);
@@ -156,7 +172,9 @@ export async function cutSilence(inputPath: string, protect: Segment[] = []): Pr
   let headStart = 0;
   let tailEnd = duration;
 
-  if (!noSound) {
+  if (opts.silence === false) {
+    keepSegments = [{ start: 0, end: duration }];
+  } else if (!noSound) {
     // Cut the long silences out of the middle, then start/stop 0.3s from the first/last sound
     keepSegments = invertSegments(silent.filter((s) => s.end - s.start >= MIN_LONG_SILENCE), duration);
     const first = silent[0];
@@ -182,6 +200,12 @@ export async function cutSilence(inputPath: string, protect: Segment[] = []): Pr
     .map((s) => ({ start: Math.max(s.start, headStart), end: Math.min(s.end, tailEnd) }))
     .filter((s) => s.end - s.start > 0.05);
   if (keepSegments.length === 0) keepSegments = [{ start: 0, end: duration }];
+  // Filler words come out too, but never while a voiceover is playing over the clip
+  const remove = (opts.remove || []).filter((r) => r.end > r.start && !guard.some((g) => r.start < g.end && r.end > g.start));
+  if (remove.length > 0) {
+    const fewer = subtractSegments(keepSegments, remove);
+    if (fewer.length > 0) keepSegments = fewer;
+  }
 
   console.info(`Duration: ${duration.toFixed(1)}s, keeping ${keepSegments.length} segments (${noSound ? 'no sound, used movement' : 'used sound'}; from ${headStart.toFixed(1)}s to ${tailEnd.toFixed(1)}s)`);
 

@@ -10,7 +10,7 @@ const supabaseAdmin = createClient(
 // calls us the moment a render finishes, so videos still complete when nobody has the app open.
 export async function applyRenderResult(
   renderId: string,
-  result: { status: 'done' | 'failed'; outputUrl?: string | null; durationSeconds?: number | null }
+  result: { status: 'done' | 'failed'; outputUrl?: string | null; durationSeconds?: number | null; coverUrl?: string | null; feedUrl?: string | null }
 ) {
   const { data: row } = await supabaseAdmin
     .from('renders')
@@ -23,6 +23,16 @@ export async function applyRenderResult(
   if (result.outputUrl) update.output_url = result.outputUrl
   if (result.durationSeconds) update.duration_seconds = Math.round(result.durationSeconds)
   await supabaseAdmin.from('renders').update(update).eq('id', renderId)
+
+  // The cover image and 4:5 copy for feeds are kept with the video's project, so no new columns are needed
+  if (result.coverUrl || result.feedUrl) {
+    const { data: p } = await supabaseAdmin.from('renders').select('project').eq('id', renderId).maybeSingle()
+    if (p) {
+      const project = { ...((p.project as Record<string, unknown> | null) || {}), ...(result.coverUrl ? { coverUrl: result.coverUrl } : {}), ...(result.feedUrl ? { feedUrl: result.feedUrl } : {}) }
+      const { error } = await supabaseAdmin.from('renders').update({ project }).eq('id', renderId)
+      if (error && !/project/.test(error.message)) console.error('saving cover failed:', error.message)
+    }
+  }
 
   if (result.status !== 'done') return row
 

@@ -168,7 +168,7 @@ async function freshToken(conn: Conn): Promise<string> {
   }
 }
 
-export type PostInput = { title: string; caption: string; videoUrl: string; tiktok?: TikTokOptions | null }
+export type PostInput = { title: string; caption: string; videoUrl: string; tiktok?: TikTokOptions | null; coverUrl?: string | null }
 export type PostOutcome = { id: string; url?: string }
 
 async function ok(res: Response, what: string) {
@@ -244,7 +244,7 @@ export async function postVideo(conn: Conn, post: PostInput): Promise<PostOutcom
       return { id: String(j.id), url: `https://www.facebook.com/${j.id}` }
     }
     case 'instagram': {
-      const mk = await fetch(`${GRAPH}/${conn.account_id}/media`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ media_type: 'REELS', video_url: post.videoUrl, caption: text.slice(0, 2200), access_token: token }) })
+      const mk = await fetch(`${GRAPH}/${conn.account_id}/media`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ media_type: 'REELS', video_url: post.videoUrl, caption: text.slice(0, 2200), ...(post.coverUrl ? { cover_url: post.coverUrl } : {}), access_token: token }) })
       await ok(mk, 'Instagram upload start')
       const { id: container } = await mk.json()
       for (let i = 0; i < 20; i++) {

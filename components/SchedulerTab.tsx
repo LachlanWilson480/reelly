@@ -26,7 +26,7 @@ const SHOW_CALENDAR = false
 // The Schedule button on each finished video stays hidden until scheduling is switched on
 const SHOW_SCHEDULING = false
 
-type Render = { id: string; output_url: string | null; created_at: string; title?: string | null; caption?: string | null; tags?: string | null; idea_id?: string | null; source?: string | null; version_of?: string | null; editable?: number | null }
+type Render = { id: string; output_url: string | null; created_at: string; title?: string | null; caption?: string | null; tags?: string | null; idea_id?: string | null; source?: string | null; version_of?: string | null; editable?: number | null; cover_url?: string | null; feed_url?: string | null }
 type Carousel = { id: string; image_paths: string[]; caption: string | null; created_at: string }
 type Conn = { platform: PlatformId; account_name: string | null; status: string }
 
@@ -133,9 +133,10 @@ export default function SchedulerTab({ userId, carousels, isFree = false, onDele
     fetchQueue().then(setQueue)
     fetchConnections().then((r) => { setConns(r.connections); setAvailable(r.available) })
     const q = (cols: string) => supabase.from('renders').select(cols).eq('user_id', userId).eq('status', 'done').order('created_at', { ascending: false })
-    q('id, output_url, created_at, title, caption, tags, idea_id, source, version_of, editable:project->v').then(async (res) => {
+    q('id, output_url, created_at, title, caption, tags, idea_id, source, version_of, editable:project->v, cover_url:project->>coverUrl, feed_url:project->>feedUrl').then(async (res) => {
       // Older databases have no `version_of`, `project` or `source` columns yet, so fall back step by step
       let out = res
+      if (out.error) out = await q('id, output_url, created_at, title, caption, tags, idea_id, source, version_of, editable:project->v')
       if (out.error) out = await q('id, output_url, created_at, title, caption, tags, idea_id, source')
       if (out.error) out = await q('id, output_url, created_at, title, caption, tags, idea_id')
       setRenders(((out.data as unknown as Render[]) || []).filter((r) => r.output_url))
@@ -706,6 +707,7 @@ function VideoCard({ r, isFree, copied, downloading, onCopy, onDownload, onSaved
           {state === 'failed' && <span style={{ color: '#D92D20' }}> · Could not save. Please try again.</span>}
         </p>
       </div>
+      {!isFree && (r.cover_url || r.feed_url) && <VideoExtras coverUrl={r.cover_url || null} feedUrl={r.feed_url || null} title={title} />}
       <div className="pub-actions" style={{ alignItems: 'center' }}>
         {!isFree && <button type="button" className="pub-dl" disabled={downloading} onClick={onDownload}><Icon n="download" />{downloading ? 'Downloading...' : 'Download'}</button>}
         {!isFree && <button type="button" onClick={() => setShareOpen((o) => !o)} aria-expanded={shareOpen} aria-label={`Share ${title.trim() || 'this video'}`} style={{ ...buttonSecondary, padding: '8px 14px', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon n="share" />Share</button>}
@@ -839,6 +841,33 @@ function SharePanel({ id, url, title, caption, copied, onCopy, onClose }: {
         Facebook profile shares a link as you, not your business. To post as your business, use Facebook Page or Instagram.
         {prep === 'none' ? ' On a phone, Send the video puts it straight into Instagram, TikTok or Facebook.' : ''}
       </p>
+    </div>
+  )
+}
+
+// The cover image and the 4:5 copy for feeds that were made with the video
+function VideoExtras({ coverUrl, feedUrl, title }: { coverUrl: string | null; feedUrl: string | null; title: string }) {
+  const [busy, setBusy] = useState('')
+  const [failed, setFailed] = useState(false)
+  const base = (cleanString(title).replace(/[^\w\s-]/g, '').trim().slice(0, 60) || 'reelezy-video').replace(/\s+/g, '-')
+  const get = async (url: string, name: string, key: string) => {
+    setBusy(key); setFailed(false)
+    try {
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('fetch failed')
+      saveBlob(await res.blob(), name)
+    } catch { setFailed(true) } finally { setBusy('') }
+  }
+  const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, padding: '6px 12px', borderRadius: 999, border: '1px solid var(--line)', background: 'var(--card-bg)', color: 'var(--ink)', cursor: 'pointer', fontFamily: 'inherit' }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '0 0 10px' }}>
+      {coverUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={coverUrl} alt="Cover image" style={{ width: 36, height: 64, objectFit: 'cover', borderRadius: 3, border: '1px solid var(--line)' }} />
+      )}
+      {coverUrl && <button type="button" style={btn} disabled={busy === 'c'} onClick={() => get(coverUrl, `${base}-cover.jpg`, 'c')}><Icon n="download" />{busy === 'c' ? 'Downloading...' : 'Cover image'}</button>}
+      {feedUrl && <button type="button" style={btn} disabled={busy === 'f'} onClick={() => get(feedUrl, `${base}-4x5.mp4`, 'f')}><Icon n="download" />{busy === 'f' ? 'Downloading...' : '4:5 copy for feeds'}</button>}
+      {failed && <span style={{ fontSize: 12, color: '#D92D20' }}>Could not download. Please try again.</span>}
     </div>
   )
 }

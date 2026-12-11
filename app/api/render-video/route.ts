@@ -34,6 +34,31 @@ async function getPlan(userId: string | undefined): Promise<'free' | 'basic' | '
   return 'mid'
 }
 
+// The finishing touches as the render server expects them. The ending card's logo is the business's own logo.
+async function cleanPolishInput(raw: unknown, userId: string) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const o = raw as Record<string, unknown>
+  const hex = (v: unknown, d: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : d)
+  const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+  const out: Record<string, unknown> = {
+    cleanVoice: o.cleanVoice === true, duckMusic: o.duckMusic === true, cutFillers: o.cutFillers === true,
+    reframe: o.reframe === true, feedCopy: o.feedCopy === true,
+  }
+  const e = o.endCard && typeof o.endCard === 'object' ? (o.endCard as Record<string, unknown>) : null
+  if (e && e.on === true) {
+    let logoUrl: string | undefined
+    if (e.logo !== false) {
+      const { data } = await supabaseAdmin.from('business_profiles').select('logo_url').eq('user_id', userId).maybeSingle()
+      if (typeof data?.logo_url === 'string' && /^https:\/\//.test(data.logo_url)) logoUrl = data.logo_url
+    }
+    const line1 = str(e.line1, 60), line2 = str(e.line2, 80)
+    if (line1 || line2 || logoUrl) out.endCard = { line1, line2, logoUrl, color: hex(e.color, '#111111'), seconds: 2.5 }
+  }
+  const c = o.cover && typeof o.cover === 'object' ? (o.cover as Record<string, unknown>) : null
+  if (c && c.on === true) out.cover = { time: Math.max(0, Math.min(3600, Number(c.time) || 0)), text: str(c.text, 90) }
+  return out
+}
+
 export async function POST(req: NextRequest) {
   try {
     const authed = await getAuthedUser(req)
@@ -43,7 +68,7 @@ export async function POST(req: NextRequest) {
     const rl = await rateLimit(`render:${userId}`, 30, 60000)
     if (!rl.allowed) return NextResponse.json({ error: 'Too many requests. Please wait a moment.' }, { status: 429 })
 
-    const { clipPaths, musicPath, voiceovers, originalVolume, musicVolume, musicStart, captionScript, musicUrl: directMusicUrl, musicTrackId, clipTrims, clipSettings, clipTexts, outputOrientation, resolution, cutDeadSpace, steady, captionStyle, captionTextOnly, customCaptions, customCaptionStyle, overlay: rawOverlay, overlays: rawOverlays, madeWithBadge, appearance: rawAppearance, perClipTransitions, ideaSource, ideaId, ideaTitle, ideaCaption, ideaTags, editorState, replacesRenderId, speechClipIndices: rawSpeechIndices } = await req.json()
+    const { clipPaths, musicPath, voiceovers, originalVolume, musicVolume, musicStart, captionScript, musicUrl: directMusicUrl, musicTrackId, clipTrims, clipSettings, clipTexts, outputOrientation, resolution, cutDeadSpace, steady, polish: rawPolish, captionStyle, captionTextOnly, customCaptions, customCaptionStyle, overlay: rawOverlay, overlays: rawOverlays, madeWithBadge, appearance: rawAppearance, perClipTransitions, ideaSource, ideaId, ideaTitle, ideaCaption, ideaTags, editorState, replacesRenderId, speechClipIndices: rawSpeechIndices } = await req.json()
 
     if (!clipPaths || clipPaths.length === 0) {
       return NextResponse.json({ error: 'No clips provided' }, { status: 400 })
@@ -178,6 +203,9 @@ export async function POST(req: NextRequest) {
     // The "Made with Reelezy" badge goes in the bottom right corner on every plan. Paying Basic and Pro accounts can remove it in the preview.
     // The Free plan and creator accounts cannot remove it. It is added last so it sits on top of everything else.
     const { data: creatorRow } = await supabaseAdmin.from('subscriptions').select('status, creator_until').eq('user_id', userId).maybeSingle()
+    // Finishing touches: cleaner voice, music ducking, filler words cut, wide clips reframed, ending card, cover, 4:5 copy
+    const polishInfo = await cleanPolishInput(rawPolish, userId)
+
     const badgeLocked = plan === 'free' || creatorActive(creatorRow)
     const badgeOn = badgeLocked || madeWithBadge !== false
     if (badgeOn) {
@@ -280,7 +308,7 @@ export async function POST(req: NextRequest) {
         musicStart, originalVolume, musicVolume, captionStyle: captionStyle || null, captionTextOnly: !!captionTextOnly,
         captionScript: typeof captionScript === 'string' ? captionScript.slice(0, 8000) : null, customCaptions: Array.isArray(customCaptions) ? customCaptions : [],
         customCaptionStyle: customCaptionStyle || null, overlays: Array.isArray(rawOverlays) ? rawOverlays : rawOverlay ? [rawOverlay] : [],
-        appearance: rawAppearance || null, madeWithBadge: badgeOn, resolution, cutDeadSpace: !!cutDeadSpace,
+        appearance: rawAppearance || null, madeWithBadge: badgeOn, resolution, cutDeadSpace: !!cutDeadSpace, steady: steady === true, polish: polishInfo,
         outputOrientation: outputOrientation || null, ideaId: ideaId || null, ideaSource: ideaSource || null, editor,
       }
       const { error: projErr } = await supabaseAdmin.from('renders').update({ project }).eq('id', renderRow.id)
@@ -356,6 +384,7 @@ export async function POST(req: NextRequest) {
         resolution,
         cutDeadSpace: cutDeadSpace === true,
         steady: steady === true,
+        polish: polishInfo,
         captionStyle: captionStyle || null,
         captionTextOnly: captionTextOnly === true,
         // The first is also sent on its own so a server that has not updated yet still shows it

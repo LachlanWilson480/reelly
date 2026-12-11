@@ -43,6 +43,7 @@ import CarouselCard, { carouselBtn } from '@/components/CarouselCard'
 import CarouselCaptionAI from '@/components/CarouselCaptionAI'
 import { BADGE_SPOT, BADGE_SRC, BADGE_RATIO } from '@/lib/madeWithBadge'
 import { creatorActive } from '@/lib/creatorAccount'
+import { DEFAULT_POLISH, cleanBrandKit, type PolishSettings, type BrandKit } from '@/lib/videoPolish'
 type Profile = {
   business_name: string
   industry: string
@@ -565,7 +566,7 @@ const setMediaLevel = (st: PreviewAudio, el: HTMLMediaElement | null | undefined
   if (Math.abs(g.gain.value - lv) > 0.001) g.gain.value = lv
 }
 
-type ScreenTextBox = { texts: string[]; x: number; y: number; onMove: (x: number, y: number) => void; onEdit: (clip: number, text: string) => void; onRemove: () => void }
+type ScreenTextBox = { texts: string[]; x: number; y: number; onMove: (x: number, y: number) => void; onEdit: (clip: number, text: string) => void; onRemove: () => void; onConvert?: (spans: { start: number; end: number }[]) => void }
 
 // Plays the user's clips back to back (respecting trims), shows a timeline with the voiceover
 // parts, and records new voiceover starting wherever the preview was paused.
@@ -656,6 +657,9 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
   const prime = (v: HTMLVideoElement | null) => primeVideo(v, () => !!latest.current.playing && videoRef.current === v, () => videoRef.current === v && volRef.current > 0 && !latest.current.recording)
   const audioEls = useRef<Record<string, HTMLAudioElement | null>>({})
   const trackRef = useRef<HTMLDivElement | null>(null)
+  // Phone: how far the timeline is zoomed in (1 = whole video fits). The view scrolls to keep the line in sight.
+  const [tlZoom, setTlZoom] = useState(1)
+  const tlScrollRef = useRef<HTMLDivElement | null>(null)
   const scriptBoxRef = useRef<HTMLDivElement | null>(null)
   const dragTakeRef = useRef<{ id: string; grab: number; sx: number; sy: number; moved: boolean } | null>(null)
   const binRef = useRef<HTMLDivElement | null>(null)
@@ -766,6 +770,20 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
   const total = lengths.reduce((a, b) => a + b, 0)
   const before = lengths.slice(0, index).reduce((a, b) => a + b, 0)
   const globalTime = Math.min(total, before + localTime)
+  useEffect(() => {
+    const el = tlScrollRef.current
+    if (!el || tlZoom <= 1 || total <= 0) return
+    const x = (globalTime / total) * el.scrollWidth
+    if (x < el.scrollLeft + el.clientWidth * 0.12 || x > el.scrollLeft + el.clientWidth * 0.88) el.scrollLeft = Math.max(0, x - el.clientWidth / 2)
+  }, [globalTime, total, tlZoom])
+  // The words a filmed idea puts on screen become text layers, one per clip, once every clip's length is known
+  useEffect(() => {
+    if (!screenText?.onConvert || total <= 0 || lengths.length === 0 || lengths.some((l) => !(l > 0))) return
+    let at = 0
+    const spans = lengths.map((l) => { const sp = { start: at, end: at + l }; at += l; return sp })
+    screenText.onConvert(spans)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screenText, total])
 
   // Gets the other player ready on the next clip so it can take over straight away
   const preloadNext = (i: number) => {
@@ -1357,20 +1375,18 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
   }, [])
   useEffect(() => { onClipIndex?.(index) }, [onClipIndex, index])
 
-  // ---- Captions: each one is a block on the timeline. Blocks that overlap in time sit on their own row (layer).
+  // Sizes of the timeline lines. Bigger on a phone, so they are easy to grab with a finger.
+  const G = mobile
+    ? { clipH: 38, voTop: 46, voH: 34, muTop: 88, muH: 30, row: 38, rowH: 32, grip: 16, handle: 20, font: 12 }
+    : { clipH: 24, voTop: 32, voH: 26, muTop: 64, muH: 22, row: 28, rowH: 22, grip: 8, handle: 14, font: 11 }
+  // ---- Text layers: every piece of text has its own line on the timeline. The last one sits on top in the video.
   const caps = captions || []
   const capRows: Record<string, number> = {}
-  const rowEnds: number[] = []
-  ;[...caps].sort((a, b) => a.start - b.start).forEach((c) => {
-    let r = rowEnds.findIndex((e) => e <= c.start + 0.001)
-    if (r === -1) { r = rowEnds.length; rowEnds.push(0) }
-    rowEnds[r] = c.end
-    capRows[c.id] = r
-  })
-  const ovTop = musicUrl ? 94 : 64
+  caps.forEach((c, i) => { capRows[c.id] = caps.length - 1 - i })
+  const ovTop = musicUrl ? G.muTop + G.muH + 8 : G.voTop + G.voH + 6
   const ovCount = overlays?.length ?? 0
-  const capTop = ovTop + ovCount * 28
-  const trackHeight = caps.length > 0 ? capTop + rowEnds.length * 26 : (musicUrl ? 92 : 62) + ovCount * 28
+  const capTop = ovTop + ovCount * G.row
+  const trackHeight = caps.length > 0 ? capTop + caps.length * G.row : ovTop - 2 + ovCount * G.row
   // Overlay bars: drag to move, drag the white ends to change when each one starts and stops
   const ovDragTimeRef = useRef<{ id: string; mode: 'move' | 'l' | 'r'; startX: number; start: number; end: number } | null>(null)
   const moveOvTime = (e: React.PointerEvent) => {
@@ -1738,54 +1754,7 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
             onSave={(crop) => { const i = cropEdit.clip; setCropEdit(null); clipOps.onCrop(i, crop); seekGlobal(lengths.slice(0, i).reduce((x, y) => x + y, 0) + 0.001, false) }}
           />
         )}
-        {screenText && hasClips && !recording && !cropEdit && (() => {
-          const text = screenText.texts[index] || ''
-          const editing = textEdit && textEdit.clip === index
-          const commit = () => { if (textEdit) screenText.onEdit(textEdit.clip, textEdit.draft.trim()); setTextEdit(null) }
-          return (
-            <div aria-label="On-screen text"
-              onPointerDown={(e) => {
-                if (editing) return
-                e.stopPropagation()
-                try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
-                const pf = frac(e)
-                textPressRef.current = { sx: e.clientX, sy: e.clientY, dx: screenText.x - pf.x, dy: screenText.y - pf.y, moved: false }
-              }}
-              onPointerMove={(e) => {
-                const p = textPressRef.current
-                if (!p) return
-                if (e.pointerType === 'mouse' && e.buttons === 0) { textPressRef.current = null; return }
-                if (!p.moved && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 6) return
-                p.moved = true
-                const pf = frac(e)
-                screenText.onMove(Math.min(0.9, Math.max(0.1, pf.x + p.dx)), Math.min(0.95, Math.max(0.05, pf.y + p.dy)))
-              }}
-              onPointerUp={() => {
-                const p = textPressRef.current
-                textPressRef.current = null
-                if (p && !p.moved) { videoRef.current?.pause(); pauseTakes(); setPlaying(false); setTextEdit({ clip: index, draft: text }) }
-              }}
-              onPointerCancel={() => { textPressRef.current = null }}
-              style={{ position: 'absolute', left: `${screenText.x * 100}%`, top: `${screenText.y * 100}%`, transform: 'translate(-50%, -50%)', zIndex: 3, maxWidth: '88%', width: editing ? '84%' : 'max-content', boxSizing: 'border-box', padding: '6px 10px', border: '1.5px dashed rgba(255,255,255,0.9)', borderRadius: 4, background: text || editing ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0.35)', cursor: editing ? 'text' : 'grab', touchAction: 'none', userSelect: editing ? 'text' : 'none', textAlign: 'center' }}>
-              {editing ? (
-                <textarea autoFocus value={textEdit!.draft} rows={2} maxLength={140} aria-label={`On-screen text for clip ${index + 1}`} placeholder="Type the on-screen text"
-                  onChange={(e) => setTextEdit({ clip: index, draft: e.target.value })}
-                  onBlur={commit}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit() } if (e.key === 'Escape') setTextEdit(null) }}
-                  style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', resize: 'none', color: '#fff', fontWeight: 700, fontSize: 'clamp(12px, 6cqw, 22px)', lineHeight: 1.25, textAlign: 'center', fontFamily: 'inherit', textShadow: '0 1px 4px rgba(0,0,0,0.7)' }} />
-              ) : (
-                <span style={{ display: 'block', color: '#fff', fontWeight: text ? 700 : 600, fontSize: text ? 'clamp(12px, 6cqw, 22px)' : 'clamp(11px, 4.2cqw, 15px)', lineHeight: 1.25, textShadow: '0 1px 4px rgba(0,0,0,0.7)', overflowWrap: 'break-word', opacity: text ? 1 : 0.85 }}>
-                  {text || 'Tap to add on-screen text'}
-                </span>
-              )}
-              {!editing && (
-                <button type="button" aria-label="Turn on-screen text off" title="Turn on-screen text off"
-                  onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); screenText.onRemove() }}
-                  style={{ position: 'absolute', right: -10, top: -10, width: 20, height: 20, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.75)', color: '#fff', fontSize: 13, lineHeight: 1, cursor: 'pointer', padding: 0 }}>×</button>
-              )}
-            </div>
-          )
-        })()}
+        {/* The old single on-screen text box is gone: its words become text layers (see the effect for onConvert) */}
         {autoCap && hasClips && !recording && (() => {
           const sizeNow = captionStyle?.size ?? 60
           const unit = (sizeNow / 1080) * 100
@@ -2075,6 +2044,16 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
 @container (max-width:100px){.tl-vo .tl-x{display:none}}
 @container (max-width:74px){.tl-vo .tl-full{display:none}.tl-vo .tl-short{display:inline}}
 @container (max-width:58px){.tl-clip .tl-full{display:none}}`}</style>
+        {mobile && hasClips && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, marginBottom: 4 }}>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', marginRight: 'auto' }}>{tlZoom > 1 ? 'Zoomed in. The view follows the line.' : 'Zoom in to make the timeline bigger'}</span>
+            <button type="button" aria-label="Zoom the timeline out" disabled={tlZoom <= 1} onClick={() => setTlZoom((z) => Math.max(1, z - 1))} style={{ width: 36, height: 32, borderRadius: 4, border: '1px solid var(--line)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 18, lineHeight: 1, opacity: tlZoom <= 1 ? 0.4 : 1 }}>−</button>
+            <span style={{ fontSize: 12, fontWeight: 600, minWidth: 26, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{tlZoom}x</span>
+            <button type="button" aria-label="Zoom the timeline in" disabled={tlZoom >= 6} onClick={() => setTlZoom((z) => Math.min(6, z + 1))} style={{ width: 36, height: 32, borderRadius: 4, border: '1px solid var(--line)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 18, lineHeight: 1, opacity: tlZoom >= 6 ? 0.4 : 1 }}>+</button>
+          </div>
+        )}
+        <div ref={tlScrollRef} className={mobile ? 'ed-tl-scroll' : undefined} style={mobile ? { overflowX: tlZoom > 1 ? 'auto' : 'hidden', overflowY: 'hidden', paddingBottom: tlZoom > 1 ? 6 : 0 } : undefined}>
+        <div style={mobile ? { width: `${tlZoom * 100}%` } : undefined}>
         {/* The strip above the timeline: press or drag anywhere on it to move the line, which has a handle here */}
         <div aria-hidden="true" onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={endScrub} onPointerCancel={() => endScrub()} onLostPointerCapture={() => endScrub()}
           style={{ position: 'relative', height: 18, marginBottom: 4, marginRight: addSources ? PLUS_COL : 0, cursor: recording || total <= 0 ? 'default' : 'ew-resize', touchAction: 'none', userSelect: 'none' }}>
@@ -2150,11 +2129,11 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
           {addSources && !recording && (['video', 'audio'] as const).filter((k) => addSources[k]).map((k) => (
             <button key={k} type="button" data-add-line={k} aria-label={k === 'video' ? 'Add a video' : 'Add audio'} aria-expanded={addMenu?.kind === k}
               onPointerDown={(e) => e.stopPropagation()} onClick={(e) => openAdd(k, e)}
-              style={{ position: 'absolute', right: -PLUS_COL, top: k === 'video' ? 0 : 32, width: PLUS_COL - 6, height: k === 'video' ? 24 : 26, borderRadius: 4, border: '1.5px dashed var(--line)', background: addMenu?.kind === k ? 'rgba(255,106,77,0.12)' : 'var(--card-bg)', color: 'var(--coral)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, touchAction: 'manipulation' }}>
+              style={{ position: 'absolute', right: -PLUS_COL, top: k === 'video' ? 0 : G.voTop, width: PLUS_COL - 6, height: k === 'video' ? G.clipH : G.voH, borderRadius: 4, border: '1.5px dashed var(--line)', background: addMenu?.kind === k ? 'rgba(255,106,77,0.12)' : 'var(--card-bg)', color: 'var(--coral)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', padding: 0, touchAction: 'manipulation' }}>
               <LineIcon n="plus" size={16} />
             </button>
           ))}
-          <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 24, display: 'flex', borderRadius: 4, overflow: 'hidden', background: 'rgba(128,128,128,0.15)' }}>
+          <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: G.clipH, display: 'flex', borderRadius: 4, overflow: 'hidden', background: 'rgba(128,128,128,0.15)', fontSize: G.font }}>
             {/* eslint-disable-next-line react-hooks/refs -- the handlers only touch refs when the user drags */}
             {lengths.map((len, i) => {
               const moving = clipDrag?.from === i
@@ -2169,7 +2148,7 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
               const handle = (side: 'l' | 'r') => (
                 <span key={side} role="separator" aria-label={side === 'l' ? `Trim the start of clip ${i + 1}` : `Trim the end of clip ${i + 1}`}
                   onPointerDown={(e) => startTrim(e, i, side)} onPointerMove={(e) => moveTrim(e)} onPointerUp={() => endTrim()} onPointerCancel={() => endTrim()} onLostPointerCapture={() => endTrim()}
-                  style={{ position: 'absolute', top: 0, bottom: 0, zIndex: 2, ...(side === 'l' ? { left: `${keptL}%` } : { right: `${keptR}%` }), width: 14, background: '#fff', cursor: 'ew-resize', touchAction: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: side === 'l' ? '6px 0 0 6px' : '0 6px 6px 0' }}>
+                  style={{ position: 'absolute', top: 0, bottom: 0, zIndex: 2, ...(side === 'l' ? { left: `${keptL}%` } : { right: `${keptR}%` }), width: G.handle, background: '#fff', cursor: 'ew-resize', touchAction: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: side === 'l' ? '6px 0 0 6px' : '0 6px 6px 0' }}>
                   <span style={{ width: 2, height: 12, background: 'rgba(0,0,0,0.45)', borderRadius: 1, pointerEvents: 'none' }} />
                 </span>
               )
@@ -2189,7 +2168,7 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
               )
             })}
           </div>
-          <div style={{ position: 'absolute', left: 0, right: 0, top: 32, height: 26, borderRadius: 4, background: 'rgba(128,128,128,0.08)', overflow: 'hidden' }}>
+          <div style={{ position: 'absolute', left: 0, right: 0, top: G.voTop, height: G.voH, borderRadius: 4, background: 'rgba(128,128,128,0.08)', overflow: 'hidden' }}>
             {takes.map((t, ti) => (
               <div key={t.id} {...tapEl('take', t.id)} title={`Voiceover ${ti + 1} from ${fmtClock(t.start)}. Tap for its volume, drag to move it, or drag it down to the bin to delete it.`}
                 onPointerDown={(e) => { if (recording || total <= 0) return; e.stopPropagation(); try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}; dragTakeRef.current = { id: t.id, grab: timeAt(e.clientX) - t.start, sx: e.clientX, sy: e.clientY, moved: false } }}
@@ -2244,7 +2223,7 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
                     tlOps.onMusicStart(Math.round(next * 100) / 100)
                   }}
                   onPointerUp={() => { musicDragRef.current = null }} onPointerCancel={() => { musicDragRef.current = null }}
-                  style={{ position: 'absolute', left: pct(from), width: pct(Math.max(0.3, to - from)), top: 64, height: 22, borderRadius: 4, background: 'rgba(58,157,110,0.55)', border: `1.5px solid ${elPop?.kind === 'music' ? '#fff' : '#3A9D6E'}`, boxSizing: 'border-box', color: '#fff', fontSize: 11, display: 'flex', alignItems: 'center', paddingLeft: 8, cursor: canDrag ? 'grab' : 'pointer', touchAction: 'none', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                  style={{ position: 'absolute', left: pct(from), width: pct(Math.max(0.3, to - from)), top: G.muTop, height: G.muH, borderRadius: 4, background: 'rgba(58,157,110,0.55)', border: `1.5px solid ${elPop?.kind === 'music' ? '#fff' : '#3A9D6E'}`, boxSizing: 'border-box', color: '#fff', fontSize: 11, display: 'flex', alignItems: 'center', paddingLeft: 8, cursor: canDrag ? 'grab' : 'pointer', touchAction: 'none', overflow: 'hidden', whiteSpace: 'nowrap' }}>
                   <span style={{ pointerEvents: 'none', overflow: 'hidden', textOverflow: 'ellipsis' }}>Music{musicStart < -0.05 ? ` (from ${fmtClock(-musicStart)} into the song)` : ''}</span>
                 </div>
               )
@@ -2254,12 +2233,12 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
           {total > 0 && (overlays || []).map((ov, oi) => (
             <div key={ov.id} {...tapEl('overlay', ov.id)} title="Overlay. Tap for options, drag to move it, drag the white ends to change when it shows."
               onPointerDown={(e) => startOvTime(e, 'move', ov)} onPointerMove={moveOvTime} onPointerUp={() => { ovDragTimeRef.current = null }} onPointerCancel={() => { ovDragTimeRef.current = null }}
-              style={{ position: 'absolute', top: ovTop + oi * 28, height: 22, left: pct(Math.min(ov.start, total)), width: pct(Math.max(0, Math.min(total, ov.end ?? total) - Math.min(ov.start, total))), minWidth: 22, boxSizing: 'border-box', borderRadius: 4, background: selOverlay === ov.id ? 'rgba(74,111,165,0.9)' : 'rgba(74,111,165,0.55)', border: `1.5px solid ${selOverlay === ov.id ? '#fff' : '#4a6fa5'}`, color: '#fff', fontSize: 11, display: 'flex', alignItems: 'center', padding: '0 12px', overflow: 'hidden', whiteSpace: 'nowrap', cursor: recording ? 'default' : 'grab', touchAction: 'none' }}>
+              style={{ position: 'absolute', top: ovTop + oi * G.row, height: G.rowH, left: pct(Math.min(ov.start, total)), width: pct(Math.max(0, Math.min(total, ov.end ?? total) - Math.min(ov.start, total))), minWidth: 22, boxSizing: 'border-box', borderRadius: 4, background: selOverlay === ov.id ? 'rgba(74,111,165,0.9)' : 'rgba(74,111,165,0.55)', border: `1.5px solid ${selOverlay === ov.id ? '#fff' : '#4a6fa5'}`, color: '#fff', fontSize: G.font, display: 'flex', alignItems: 'center', padding: '0 12px', overflow: 'hidden', whiteSpace: 'nowrap', cursor: recording ? 'default' : 'grab', touchAction: 'none' }}>
               <span style={{ pointerEvents: 'none', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ov.isLogo ? 'Logo' : ov.file.name}</span>
               {!recording && (['l', 'r'] as const).map((side) => (
                 <span key={side} aria-label={side === 'l' ? 'Change when the overlay starts' : 'Change when the overlay ends'}
                   onPointerDown={(e) => startOvTime(e, side, ov)} onPointerMove={moveOvTime} onPointerUp={() => { ovDragTimeRef.current = null }} onPointerCancel={() => { ovDragTimeRef.current = null }}
-                  style={{ position: 'absolute', top: 0, bottom: 0, [side === 'l' ? 'left' : 'right']: 0, width: 8, background: '#fff', cursor: 'ew-resize', touchAction: 'none', borderRadius: side === 'l' ? '4px 0 0 4px' : '0 4px 4px 0' }} />
+                  style={{ position: 'absolute', top: 0, bottom: 0, [side === 'l' ? 'left' : 'right']: 0, width: G.grip, background: '#fff', cursor: 'ew-resize', touchAction: 'none', borderRadius: side === 'l' ? '4px 0 0 4px' : '0 4px 4px 0' }} />
               ))}
             </div>
           ))}
@@ -2269,12 +2248,12 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
             const grip = (side: 'l' | 'r') => (
               <span key={side} aria-label={side === 'l' ? 'Change when the caption starts' : 'Change when the caption ends'}
                 onPointerDown={(e) => startCapDrag(e, c, side)} onPointerMove={(e) => moveCap(e)} onPointerUp={() => { capDragRef.current = null }} onPointerCancel={() => { capDragRef.current = null }}
-                style={{ position: 'absolute', top: 0, bottom: 0, [side === 'l' ? 'left' : 'right']: 0, width: 8, background: '#fff', cursor: 'ew-resize', touchAction: 'none', borderRadius: side === 'l' ? '4px 0 0 4px' : '0 4px 4px 0' }} />
+                style={{ position: 'absolute', top: 0, bottom: 0, [side === 'l' ? 'left' : 'right']: 0, width: G.grip, background: '#fff', cursor: 'ew-resize', touchAction: 'none', borderRadius: side === 'l' ? '4px 0 0 4px' : '0 4px 4px 0' }} />
             )
             return (
               <div key={c.id} {...tapEl('caption', c.id)} title={`Caption: ${c.text}. Tap for options, drag to move it, drag the white ends to change how long it shows.`}
                 onPointerDown={(e) => startCapDrag(e, c, 'move')} onPointerMove={(e) => moveCap(e)} onPointerUp={() => { capDragRef.current = null }} onPointerCancel={() => { capDragRef.current = null }}
-                style={{ position: 'absolute', top: capTop + (capRows[c.id] ?? 0) * 26, height: 22, left: pct(c.start), width: pct(Math.max(0, c.end - c.start)), minWidth: 22, boxSizing: 'border-box', borderRadius: 4, background: sel ? 'var(--coral)' : 'rgba(255,106,77,0.55)', border: `1.5px solid ${sel ? '#fff' : 'var(--coral)'}`, color: '#fff', fontSize: 11, display: 'flex', alignItems: 'center', padding: '0 12px', overflow: 'hidden', whiteSpace: 'nowrap', cursor: recording ? 'default' : 'grab', touchAction: 'none' }}>
+                style={{ position: 'absolute', top: capTop + (capRows[c.id] ?? 0) * G.row, height: G.rowH, left: pct(c.start), width: pct(Math.max(0, c.end - c.start)), minWidth: 22, boxSizing: 'border-box', borderRadius: 4, background: sel ? 'var(--coral)' : 'rgba(255,106,77,0.55)', border: `1.5px solid ${sel ? '#fff' : 'var(--coral)'}`, color: '#fff', fontSize: G.font, display: 'flex', alignItems: 'center', padding: mobile ? '0 20px' : '0 12px', overflow: 'hidden', whiteSpace: 'nowrap', cursor: recording ? 'default' : 'grab', touchAction: 'none' }}>
                 <span style={{ pointerEvents: 'none', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.text}</span>
                 {!recording && grip('l')}
                 {!recording && grip('r')}
@@ -2285,8 +2264,10 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
           {/* Grab the line anywhere under the clips to drag it (on the clips themselves a press trims or moves a clip) */}
           {!recording && total > 0 && !trimView && (
             <div aria-hidden="true" onPointerDown={startScrub} onPointerMove={moveScrub} onPointerUp={endScrub} onPointerCancel={() => endScrub()} onLostPointerCapture={() => endScrub()}
-              style={{ position: 'absolute', top: 26, bottom: -3, left: pct(globalTime), width: 18, marginLeft: -9, cursor: 'ew-resize', touchAction: 'none', zIndex: 5 }} />
+              style={{ position: 'absolute', top: G.clipH + 2, bottom: -3, left: pct(globalTime), width: 18, marginLeft: -9, cursor: 'ew-resize', touchAction: 'none', zIndex: 5 }} />
           )}
+        </div>
+        </div>
         </div>
         {!mobile && <div style={{ display: 'flex', gap: 14, marginTop: 6, fontSize: 11, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
           <span>Drag the line to move through the video</span>
@@ -2294,7 +2275,7 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
           <span>Voiceover</span>
           {musicUrl && <span>Music</span>}
           {ovCount > 0 && <span>{ovCount === 1 ? 'Overlay' : 'Overlays'}</span>}
-          {caps.length > 0 && <span>Your captions</span>}
+          {caps.length > 0 && <span>Text ({caps.length === 1 ? '1 layer' : `${caps.length} layers`})</span>}
         </div>}
         {!mobile && hasClips && !recording && segments[index] && (clipOps || clipMenu) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
@@ -2626,6 +2607,8 @@ const PHONE_TOOL_ICONS: Record<string, React.ReactNode> = {
   extract: <><path d="M2 12h2M6 8v8M10 5v14M14 9v6M18 7v10M22 12h-2" /></>,
   voiceover: <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>,
   captions: <><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M7 12h4M13 12h4M7 15.5h7" /></>,
+  text: <><path d="M5 6V4h14v2" /><path d="M12 4v16M9 20h6" /></>,
+  finish: <><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z" /></>,
   overlay: <><path d="m12 3 9 5-9 5-9-5 9-5z" /><path d="m3 13 9 5 9-5" /></>,
   settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>,
 }
@@ -2925,7 +2908,13 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!userId) return
     let off = false
-    supabase.from('business_profiles').select('logo_url').eq('user_id', userId).maybeSingle().then(({ data }) => { if (!off) setBizLogoUrl((data?.logo_url as string | null | undefined) || null) })
+    supabase.from('business_profiles').select('logo_url, brand_kit').eq('user_id', userId).maybeSingle().then(async ({ data, error }) => {
+      // Before supabase/brand_kit.sql has been run there is no brand_kit column, so ask for the logo on its own
+      if (error && /brand_kit/.test(error.message)) ({ data } = await supabase.from('business_profiles').select('logo_url').eq('user_id', userId).maybeSingle() as unknown as { data: typeof data })
+      if (off) return
+      setBizLogoUrl((data?.logo_url as string | null | undefined) || null)
+      setBrandKit(cleanBrandKit((data as { brand_kit?: unknown } | null)?.brand_kit))
+    })
     return () => { off = true }
   }, [userId])
   // How many scenes the filming instructions should have. null means let the AI decide.
@@ -2937,6 +2926,13 @@ export default function DashboardPage() {
   const [cutDeadSpace, setCutDeadSpace] = useState(true)
   // Steady shaky handheld footage when the video is made
   const [steady, setSteady] = useState(true)
+  // Finishing touches: cleaner voice, music ducking, filler words, wide clips reframed, 4:5 copy, ending card, cover
+  const [polish, setPolish] = useState<PolishSettings>(DEFAULT_POLISH)
+  const patchPolish = (p: Partial<PolishSettings>) => setPolish((x) => ({ ...x, ...p }))
+  // The look the business saved once (brand colour, captions, colour look, ending card)
+  const [brandKit, setBrandKit] = useState<BrandKit | null>(null)
+  const [brandNote, setBrandNote] = useState('')
+  const [videoStyle, setVideoStyle] = useState<string | null>(null)
   // A voiceover switches Cut silences off, unless the person has switched it back on while they had a voiceover
   const [trimKeptOn, setTrimKeptOn] = useState(false)
   const [showUploadSpeechWarning, setShowUploadSpeechWarning] = useState(false)
@@ -4171,7 +4167,7 @@ export default function DashboardPage() {
 
   // Captions are sent as plain data: text, when it shows and where it sits
   const customCaptionStyle = { fontFamily: captionFontFamily, size: Number(captionFontSize) || 60, color: captionColor, borderColor: captionBorderColor, backgroundColor: captionBg ?? undefined, bold: captionBold ?? undefined, italic: captionItalic || undefined, underline: captionUnderline || undefined }
-  const captionTimingNote = cutDeadSpace ? 'Smart Trim is switched off for this video while it has captions, so they stay in time.' : undefined
+  const captionTimingNote = cutDeadSpace || polish.cutFillers ? 'When quiet parts or "um"s are cut, your text moves with the words around it.' : undefined
 
   // Dragging the ends of a clip on the timeline sets its trim
   const applyTrim = (setter: React.Dispatch<React.SetStateAction<Record<number, ClipTrimRange>>>, key: number, file: File, start: number, end: number, total: number) => {
@@ -4412,26 +4408,40 @@ export default function DashboardPage() {
     return (
       <div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <input type="text" value={capDraft} maxLength={140} disabled={!canAdd} placeholder={canAdd ? 'Type a caption' : 'Add a clip first'} aria-label="Type a caption"
+          <input type="text" value={capDraft} maxLength={140} disabled={!canAdd} placeholder={canAdd ? 'Type your text' : 'Add a clip first'} aria-label="Type your text"
             onChange={(e) => setCapDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}
             style={{ flex: 1, minWidth: 0, padding: '9px 12px', borderRadius: 4, border: '1px solid var(--line)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 13 }} />
-          <button type="button" onClick={add} disabled={!canAdd || !capDraft.trim()} style={{ ...choiceBtn(false, !canAdd || !capDraft.trim()), flexShrink: 0 }}>Add caption</button>
+          <button type="button" onClick={add} disabled={!canAdd || !capDraft.trim()} style={{ ...choiceBtn(false, !canAdd || !capDraft.trim()), flexShrink: 0 }}>Add text</button>
         </div>
         <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, margin: '8px 0 0' }}>
-          Shows for 3 seconds at the playhead. Drag it on the preview to place it. Select it, then drag a side handle to move that side of the box, or a corner to make the caption bigger or smaller.
+          Each piece of text is its own layer with its own line on the timeline. It shows for 3 seconds from the playhead: drag its bar to move it, or drag the white ends to change how long it shows. Drag the text on the preview to place it, or a corner to make it bigger or smaller.
         </p>
         {caps.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
-            {caps.map((c) => (
-              <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input type="text" value={c.text} maxLength={140} aria-label="Edit caption" onFocus={() => setSelCap(c.id)}
+            {[...caps].reverse().map((c, ri) => {
+              const i = caps.length - 1 - ri
+              // Later in the list is drawn on top, so the list shows the top layer first
+              const move = (dir: 1 | -1) => { const j = i + dir; if (j < 0 || j >= caps.length) return; const next = [...caps]; [next[i], next[j]] = [next[j], next[i]]; setCaps(next) }
+              const small: React.CSSProperties = { ...choiceBtn(), flexShrink: 0, height: 40, width: 36, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }
+              return (
+              <div key={c.id} style={{ border: `1px solid ${sel?.id === c.id ? 'var(--coral)' : 'var(--line)'}`, borderRadius: 4, padding: 10, display: 'grid', gap: 8, background: 'var(--card-bg)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Layer {i + 1}{i === caps.length - 1 && caps.length > 1 ? ' (on top)' : ''}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', marginLeft: 'auto' }}>{c.start.toFixed(1)}s to {c.end.toFixed(1)}s</span>
+                </div>
+                <input type="text" value={c.text} maxLength={140} aria-label={`Edit text layer ${i + 1}`} onFocus={() => setSelCap(c.id)}
                   onChange={(e) => setCaps(caps.map((x) => (x.id === c.id ? { ...x, text: e.target.value } : x)))}
-                  style={{ flex: 1, minWidth: 0, height: 40, boxSizing: 'border-box', padding: '0 12px', borderRadius: 4, border: `1px solid ${sel?.id === c.id ? 'var(--coral)' : 'rgba(128,128,128,0.3)'}`, background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 13 }} />
-                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{c.start.toFixed(1)}s to {c.end.toFixed(1)}s</span>
-                <button type="button" onClick={() => { setCaps(caps.filter((x) => x.id !== c.id)); if (selCap === c.id) setSelCap(null) }} style={{ ...choiceBtn(), flexShrink: 0, height: 40, padding: '0 14px' }}>Delete</button>
+                  style={{ width: '100%', height: 40, boxSizing: 'border-box', padding: '0 12px', borderRadius: 4, border: '1px solid rgba(128,128,128,0.3)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 13 }} />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <button type="button" aria-label={`Bring text layer ${i + 1} forward`} title="Bring forward" disabled={i === caps.length - 1} onClick={() => move(1)} style={{ ...small, opacity: i === caps.length - 1 ? 0.35 : 1 }}><Icon n="up" /></button>
+                  <button type="button" aria-label={`Send text layer ${i + 1} back`} title="Send back" disabled={i === 0} onClick={() => move(-1)} style={{ ...small, opacity: i === 0 ? 0.35 : 1 }}><Icon n="down" /></button>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Forward / back</span>
+                  <button type="button" onClick={() => { setCaps(caps.filter((x) => x.id !== c.id)); if (selCap === c.id) setSelCap(null) }} style={{ ...choiceBtn(), flexShrink: 0, height: 40, padding: '0 14px', marginLeft: 'auto' }}>Delete</button>
+                </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
         {renderOwnCaptionStyle(caps, setCaps)}
@@ -4440,20 +4450,21 @@ export default function DashboardPage() {
     )
   }
 
-  // The Captions card: auto captions (with their own look), then typed captions (with theirs)
+  // Captions: the words from your voice, added for you
   const renderCaptionsCard = (m: 'upload' | 'ai') => (
-    <CollapsibleBox title="Captions" summary={[(m === 'ai' ? aiAddCaptions : uploadAddCaptions) ? `Auto: ${CAPTION_PRESETS.find((p) => p.id === (m === 'ai' ? aiCaptionPreset : captionPreset))?.label ?? 'on'}` : 'Auto captions off', (m === 'ai' ? aiCaps : uploadCaps).length > 0 ? `${(m === 'ai' ? aiCaps : uploadCaps).length} of your own` : ''].filter(Boolean).join(' · ')}>
-      <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>Add words from your voice, type your own, or both.</p>
-      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 18 }}>
-        {subHead('1. Auto captions', 'Words from your voice, added for you.')}
-        {renderAutoCaptions(m)}
-      </div>
-      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 18 }}>
-        {subHead('2. Your own captions', 'Type a caption, then drag its bar on the preview timeline to time it. The style below applies to all of your own captions.')}
-        {renderOwnCaptions(m)}
-      </div>
+    <CollapsibleBox title="Captions" summary={(m === 'ai' ? aiAddCaptions : uploadAddCaptions) ? `Auto: ${CAPTION_PRESETS.find((p) => p.id === (m === 'ai' ? aiCaptionPreset : captionPreset))?.label ?? 'on'}` : 'Off'}>
+      {renderAutoCaptions(m)}
     </CollapsibleBox>
   )
+  // Text: words you type, each its own layer that you place and time yourself
+  const renderTextCard = (m: 'upload' | 'ai') => {
+    const n = (m === 'ai' ? aiCaps : uploadCaps).length
+    return (
+      <CollapsibleBox title="Text" summary={n === 0 ? 'None' : n === 1 ? '1 layer' : `${n} layers`}>
+        {renderOwnCaptions(m)}
+      </CollapsibleBox>
+    )
+  }
 
   // Overlays: pictures or clips laid over the video, such as a logo, a sticker or b-roll
   const renderOverlayCard = () => {
@@ -4621,7 +4632,7 @@ export default function DashboardPage() {
   // Phone editor: each settings card sits in a tool wrapper that only shows while its tool is open.
   // 'always' shows all the time (progress and errors), 'never' only exists on a computer (the big Create button).
   const edT = (on: boolean, t: string, node: React.ReactNode) => (on ? (t === 'never' ? null : <div className={`ed-tool${t === 'always' || mTool === t ? ' on' : ''}`}>{node}</div>) : node)
-  const PHONE_TOOL_NAMES: Record<string, string> = { idea: 'Idea', clips: 'Clips', clip: 'Edit clip', crop: 'Crop', speed: 'Speed', audio: 'Audio', extract: 'Extract audio', voiceover: 'Voiceover', captions: 'Captions', overlay: 'Overlay', settings: 'Settings' }
+  const PHONE_TOOL_NAMES: Record<string, string> = { idea: 'Idea', clips: 'Clips', clip: 'Edit clip', crop: 'Crop', speed: 'Speed', audio: 'Audio', extract: 'Extract audio', voiceover: 'Voiceover', text: 'Text', captions: 'Captions', overlay: 'Overlay', finish: 'Finish', settings: 'Settings' }
   const phoneTools = (ids: string[]): PhoneTool[] => ids.map((id) => ({ id, label: PHONE_TOOL_NAMES[id] }))
   // On a phone the AI editor goes full screen once an idea is picked; picking the idea is a normal page
   const phoneAi = phone && !!selectedFilmingId
@@ -4646,6 +4657,19 @@ export default function DashboardPage() {
       onMove: (x, y) => setCaptionLayers((l) => ({ ...l, onScreen: { ...l.onScreen, x, y } })),
       onEdit: (clip, text) => { const k = keys[clip]; if (k === undefined) return; (m === 'upload' ? setUploadScreenTexts : setAiScreenTexts)((prev) => ({ ...prev, [k]: text })) },
       onRemove: () => setCaptionLayers((l) => ({ ...l, onScreen: { ...l.onScreen, on: false } })),
+      // The words become text layers the person can move, restyle and time like any other text
+      onConvert: (spans) => {
+        const texts = keys.map((k) => edits[k] ?? (m === 'upload' ? (uploadSlotTexts[k] || []).join(' ') : aiStepText(k)))
+        const made: CustomCaption[] = []
+        texts.forEach((t, i) => {
+          const text = (t || '').trim().slice(0, 140)
+          const sp = spans[i]
+          if (!text || !sp || sp.end - sp.start < 0.2) return
+          made.push({ id: `cap-${uploadStamp()}-${i}-${Math.random().toString(36).slice(2, 6)}`, text, start: sp.start, end: sp.end, x: pt.x, y: pt.y, font: ownLook.font, size: ownLook.size, color: ownLook.color, bg: ownLook.bg, bold: ownLook.bold, italic: ownLook.italic, underline: ownLook.underline })
+        })
+        if (made.length) (m === 'upload' ? setUploadCaps : setAiCaps)((prev) => [...prev, ...made].slice(0, 30))
+        setCaptionLayers((l) => ({ ...l, onScreen: { ...l.onScreen, on: false } }))
+      },
     }
   }
 
@@ -4864,11 +4888,199 @@ export default function DashboardPage() {
     )
   }
 
-  const renderVideoSettings = (m: 'upload' | 'ai') => (
-    <CollapsibleBox title="Video settings" summary={[(m === 'ai' ? aiResolution : uploadResolution) === '4k' ? '4K' : '1080p', cutDeadSpace ? 'Cuts silences' : '', steady ? 'Steadies footage' : ''].filter(Boolean).join(' · ')}>
-      {renderVideoSettingsBody(m)}
+
+  // One tap looks: set the captions, the colour look and the ending card together
+  const VIDEO_STYLES: { id: string; label: string; desc: string; preset: string; position: 'bottom' | 'center' | 'top'; look: string; card: boolean }[] = [
+    { id: 'clean', label: 'Clean and simple', desc: 'Small captions on a dark strip, natural colour', preset: 'minimal_bottom', position: 'bottom', look: 'none', card: false },
+    { id: 'bold', label: 'Bold and punchy', desc: 'Big words one at a time, vivid colour', preset: 'word_by_word', position: 'center', look: 'vivid', card: false },
+    { id: 'calm', label: 'Calm and soft', desc: 'Gentle captions, soft colour', preset: 'typewriter', position: 'bottom', look: 'soft', card: false },
+    { id: 'promo', label: 'Promo', desc: 'Bold captions, warm colour and an ending card', preset: 'bold_center', position: 'bottom', look: 'warm', card: true },
+  ]
+  const applyStyle = (st: (typeof VIDEO_STYLES)[number]) => {
+    setVideoStyle(st.id)
+    setCaptionPreset(st.preset); setAiCaptionPreset(st.preset)
+    setUploadAddCaptions(true); setAiAddCaptions(true)
+    setCaptionPosition(st.position)
+    setAppearance((a) => ({ ...a, look: st.look as AppearanceSettings['look'] }))
+    if (st.card) setPolish((x) => ({ ...x, endCard: { ...x.endCard, on: true, line1: x.endCard.line1 || 'Book now' } }))
+  }
+  const applyBrandKit = (kit: BrandKit) => {
+    if (kit.captionPreset) { setCaptionPreset(kit.captionPreset); setAiCaptionPreset(kit.captionPreset) }
+    if (kit.captionFontFamily) setCaptionFontFamily(kit.captionFontFamily)
+    if (kit.captionColor) setCaptionColor(kit.captionColor)
+    if (kit.captionBg !== undefined) setCaptionBg(kit.captionBg)
+    if (kit.captionBorderColor) setCaptionBorderColor(kit.captionBorderColor)
+    if (kit.captionPosition) setCaptionPosition(kit.captionPosition)
+    if (kit.look) setAppearance((a) => ({ ...a, look: kit.look as AppearanceSettings['look'] }))
+    setPolish((x) => ({ ...x, endCard: { ...x.endCard, ...(kit.endCard || {}), color: kit.color || x.endCard.color } }))
+  }
+  const saveBrandKit = async () => {
+    if (!userId) return
+    const kit: BrandKit = {
+      color: polish.endCard.color, captionPreset, captionFontFamily, captionColor, captionBg, captionBorderColor, captionPosition, look: appearance.look,
+      endCard: { on: polish.endCard.on, line1: polish.endCard.line1, line2: polish.endCard.line2, logo: polish.endCard.logo },
+    }
+    setBrandNote('Saving...')
+    const { error } = await supabase.from('business_profiles').update({ brand_kit: kit }).eq('user_id', userId)
+    if (error) { setBrandNote(/brand_kit/.test(error.message) ? 'Your brand cannot be saved yet. Run supabase/brand_kit.sql in Supabase first.' : 'Could not save your brand. Please try again.'); return }
+    setBrandKit(kit)
+    setBrandNote('Saved. Every new video starts with your brand.')
+  }
+
+  const toggleRow = (on: boolean, set: (v: boolean) => void, title: string, desc: string, id: string) => (
+    <label key={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', padding: '10px 0', borderTop: '1px solid var(--line)' }}>
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} style={{ marginTop: 2, accentColor: 'var(--coral)', width: 16, height: 16, flexShrink: 0 }} />
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+        {title}
+        <span style={{ display: 'block', fontSize: 11, fontWeight: 400, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.45 }}>{desc}</span>
+      </span>
+    </label>
+  )
+  const fieldStyle: React.CSSProperties = { width: '100%', height: 40, boxSizing: 'border-box', padding: '0 12px', borderRadius: 4, border: '1px solid rgba(128,128,128,0.3)', background: 'var(--card-bg)', color: 'var(--ink)', fontSize: 13, fontFamily: 'inherit' }
+  const pLabel: React.CSSProperties = { display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--ink)', margin: '0 0 6px' }
+
+  // Style and brand: one tap looks, and the business's saved look
+  const renderStyleCard = () => (
+    <CollapsibleBox title="Style and brand" summary={[VIDEO_STYLES.find((v) => v.id === videoStyle)?.label, brandKit ? 'Brand saved' : ''].filter(Boolean).join(' · ') || 'Pick a look'}>
+      <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>One tap sets the captions, colour and ending together. You can still change anything after.</p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+        {VIDEO_STYLES.map((st) => (
+          <button key={st.id} type="button" onClick={() => applyStyle(st)} aria-pressed={videoStyle === st.id}
+            style={{ textAlign: 'left', padding: '10px 12px', borderRadius: 4, border: videoStyle === st.id ? '2px solid var(--coral)' : '1px solid var(--line)', background: videoStyle === st.id ? 'rgba(255,106,77,0.08)' : 'var(--card-bg)', cursor: 'pointer' }}>
+            <p style={{ fontSize: 13, fontWeight: 600, margin: '0 0 2px', color: videoStyle === st.id ? 'var(--coral)' : 'var(--ink)' }}>{st.label}</p>
+            <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.35 }}>{st.desc}</p>
+          </button>
+        ))}
+      </div>
+      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 14, display: 'grid', gap: 10 }}>
+        <p style={{ fontSize: 13, fontWeight: 600, margin: 0 }}>Your brand</p>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>Save your caption look, colour look, brand colour and ending card once. Every new video then starts with them{bizLogoUrl ? ', and your logo' : ''}.</p>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+          <input type="color" value={polish.endCard.color} onChange={(e) => setPolish((x) => ({ ...x, endCard: { ...x.endCard, color: e.target.value } }))} aria-label="Brand colour" style={{ width: 40, height: 32, padding: 0, border: '1px solid var(--line)', borderRadius: 4, background: 'none' }} />
+          Brand colour (used for the ending card)
+        </label>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" onClick={saveBrandKit} style={{ ...choiceBtn(), padding: '9px 14px' }}>Save this look as my brand</button>
+          {brandKit && <button type="button" onClick={() => { applyBrandKit(brandKit); setBrandNote('Your brand is on this video.') }} style={{ ...choiceBtn(), padding: '9px 14px' }}>Use my brand</button>}
+        </div>
+        {!bizLogoUrl && <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>Add your logo in <a href="/settings" style={{ color: 'var(--coral)' }}>Settings</a> to put it on your videos.</p>}
+        {brandNote && <p role="status" style={{ fontSize: 12, margin: 0, color: /cannot|Could not/.test(brandNote) ? '#D92D20' : 'var(--ink)' }}>{brandNote}</p>}
+      </div>
     </CollapsibleBox>
   )
+
+  // Ending card: brand colour, logo, a call to action and a handle, for the last couple of seconds
+  const renderEndCardCard = () => {
+    const e = polish.endCard
+    const set = (p: Partial<typeof e>) => setPolish((x) => ({ ...x, endCard: { ...x.endCard, ...p } }))
+    const n = parseInt(e.color.slice(1), 16)
+    const ink = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 > 0.6 ? '#111' : '#fff'
+    return (
+      <CollapsibleBox title="Ending card" summary={e.on ? (e.line1 || 'On') : 'Off'}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+          <input type="checkbox" checked={e.on} onChange={(ev) => set({ on: ev.target.checked })} style={{ accentColor: 'var(--coral)', width: 16, height: 16 }} />
+          Add an ending card
+        </label>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>2.5 seconds at the end with your logo and what to do next, like &quot;Book now&quot; and your website or handle. The music keeps playing under it.</p>
+        {e.on && (
+          <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 220px', display: 'grid', gap: 10 }}>
+              <div><label htmlFor="ec-line1" style={pLabel}>Big line</label><input id="ec-line1" value={e.line1} maxLength={60} onChange={(ev) => set({ line1: ev.target.value })} placeholder="Book now" style={fieldStyle} /></div>
+              <div><label htmlFor="ec-line2" style={pLabel}>Small line</label><input id="ec-line2" value={e.line2} maxLength={80} onChange={(ev) => set({ line2: ev.target.value })} placeholder="@yourbusiness or yourwebsite.com.au" style={fieldStyle} /></div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                <input type="color" value={e.color} onChange={(ev) => set({ color: ev.target.value })} aria-label="Ending card colour" style={{ width: 40, height: 32, padding: 0, border: '1px solid var(--line)', borderRadius: 4, background: 'none' }} />
+                Background colour
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: bizLogoUrl ? 'pointer' : 'default', opacity: bizLogoUrl ? 1 : 0.6 }}>
+                <input type="checkbox" checked={e.logo && !!bizLogoUrl} disabled={!bizLogoUrl} onChange={(ev) => set({ logo: ev.target.checked })} style={{ accentColor: 'var(--coral)', width: 16, height: 16 }} />
+                {bizLogoUrl ? 'Show my logo' : 'Show my logo (add it in Settings first)'}
+              </label>
+            </div>
+            <div aria-label="Ending card preview" style={{ width: 120, aspectRatio: '9 / 16', borderRadius: 6, background: e.color, color: ink, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 10, boxSizing: 'border-box', textAlign: 'center', border: '1px solid var(--line)', flexShrink: 0 }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {e.logo && bizLogoUrl && <img src={bizLogoUrl} alt="" style={{ maxWidth: '60%', maxHeight: 40, objectFit: 'contain' }} />}
+              {e.line1 && <span style={{ fontSize: 13, fontWeight: 700, lineHeight: 1.2 }}>{e.line1}</span>}
+              {e.line2 && <span style={{ fontSize: 9, lineHeight: 1.3, wordBreak: 'break-word' }}>{e.line2}</span>}
+            </div>
+          </div>
+        )}
+      </CollapsibleBox>
+    )
+  }
+
+  // Cover image: the picture Instagram and TikTok show before the video plays
+  const renderCoverCard = () => {
+    const c = polish.cover
+    const set = (p: Partial<typeof c>) => setPolish((x) => ({ ...x, cover: { ...x.cover, ...p } }))
+    return (
+      <CollapsibleBox title="Cover image" summary={c.on ? (c.text ? `"${c.text.slice(0, 24)}${c.text.length > 24 ? '…' : ''}"` : `Frame at ${c.time.toFixed(1)}s`) : 'Off'}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+          <input type="checkbox" checked={c.on} onChange={(ev) => set({ on: ev.target.checked })} style={{ accentColor: 'var(--coral)', width: 16, height: 16 }} />
+          Make a cover image
+        </label>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>The still people see on your profile grid before they tap play. Pick a good moment and add your hook in big letters. It is saved with the video in Publish, ready to choose as the cover when you post.</p>
+        {c.on && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div>
+              <span style={pLabel}>Which moment</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => set({ time: Math.max(0, Math.round(playheadRef.current.t * 10) / 10) })} style={{ ...choiceBtn(), padding: '9px 14px' }}>Use the moment on the preview</button>
+                <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>{c.time.toFixed(1)}s into the video</span>
+              </div>
+              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: '6px 0 0' }}>Move the line on the timeline to the moment you want, then press the button.</p>
+            </div>
+            <div>
+              <label htmlFor="cover-text" style={pLabel}>Words on the cover <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(optional)</span></label>
+              <input id="cover-text" value={c.text} maxLength={90} onChange={(ev) => set({ text: ev.target.value })} placeholder="For example: 3 things to ask your barber" style={fieldStyle} />
+            </div>
+          </div>
+        )}
+      </CollapsibleBox>
+    )
+  }
+
+  // What will be different in the finished video compared with the preview
+  const finishedNotes = (m: 'upload' | 'ai') => {
+    const notes = [
+      cutDeadSpace ? 'Long pauses cut out' : '',
+      polish.cutFillers ? '"Um"s and "uh"s cut out' : '',
+      steady ? 'Shaky footage steadied (zooms in slightly)' : '',
+      polish.cleanVoice ? 'Voice cleaned up and volume evened out' : '',
+      polish.duckMusic ? 'Music dips while someone talks' : '',
+      polish.reframe ? 'Wide clips fill the screen, following faces' : '',
+      polish.endCard.on ? 'Ending card added' : '',
+      polish.cover.on ? 'Cover image made' : '',
+      polish.feedCopy ? 'A 4:5 copy for feeds made too' : '',
+      (m === 'ai' ? aiAddCaptions : uploadAddCaptions) ? 'Captions added from your voice' : '',
+    ].filter(Boolean)
+    if (notes.length === 0) return null
+    return (
+      <div style={{ border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px', background: 'var(--sand)' }}>
+        <p style={{ fontSize: 12, fontWeight: 700, margin: '0 0 6px', color: 'var(--ink)' }}>In the finished video (not shown in the preview)</p>
+        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>{notes.map((n) => <li key={n}>{n}</li>)}</ul>
+      </div>
+    )
+  }
+
+  // The finishing switches in Video settings
+  const renderPolishToggles = () => (
+    <div>
+      {toggleRow(polish.cleanVoice, (v) => patchPolish({ cleanVoice: v }), 'Clean up my voice', 'Takes out wind, hum and background noise, and evens out the volume so it matches other videos in the feed.', 'cv')}
+      {toggleRow(polish.duckMusic, (v) => patchPolish({ duckMusic: v }), 'Lower the music while someone talks', 'The music dips under speech and comes back up in the gaps.', 'dm')}
+      {toggleRow(polish.cutFillers, (v) => patchPolish({ cutFillers: v }), 'Cut "um"s and "uh"s', 'Listens for filler words and cuts them out. Clips you trimmed by hand are left as they are.', 'cf')}
+      {toggleRow(polish.reframe, (v) => patchPolish({ reframe: v }), 'Fill the screen with wide clips', 'Sideways clips are cropped to fill the screen and follow the person, instead of showing black bars. Clips you cropped or moved yourself are left alone.', 'rf')}
+      {toggleRow(polish.feedCopy, (v) => patchPolish({ feedCopy: v }), 'Also make a 4:5 copy for feeds', 'A second version in the shape Facebook and Instagram feeds show best. Text near the very top or bottom may be cut off.', 'fc')}
+    </div>
+  )
+  const renderVideoSettings = (m: 'upload' | 'ai') => (
+    <CollapsibleBox title="Video settings" summary={[(m === 'ai' ? aiResolution : uploadResolution) === '4k' ? '4K' : '1080p', cutDeadSpace ? 'Cuts silences' : '', steady ? 'Steadies footage' : '', polish.cleanVoice ? 'Clean voice' : ''].filter(Boolean).join(' · ')}>
+      {renderVideoSettingsBody(m)}
+      {renderPolishToggles()}
+      {finishedNotes(m)}
+    </CollapsibleBox>
+  )
+  // The finishing boxes: style and brand, cover and ending card
+  const renderFinishCards = () => <>{renderStyleCard()}{renderCoverCard()}{renderEndCardCard()}</>
 
   const getVideoSize = (file: File) => new Promise<{ w: number; h: number } | null>((resolve) => {
     const v = document.createElement('video')
@@ -5788,6 +6000,14 @@ export default function DashboardPage() {
   const uploadFailRestoreRef = useRef<{ id: string; snap: EditorSnap } | null>(null)
   // A video opened from Publish with Edit. Creating it again makes a new version that replaces it in Publish.
   const [editingRender, setEditingRender] = useState<{ id: string; title: string | null; paths: string[] } | null>(null)
+  // A new video starts with the business's saved brand (not when reopening a video, which keeps its own settings)
+  const brandAppliedRef = useRef(false)
+  useEffect(() => {
+    if (!brandKit || brandAppliedRef.current || editingRender) return
+    brandAppliedRef.current = true
+    applyBrandKit(brandKit)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brandKit])
   const [editOpening, setEditOpening] = useState<{ done: number; total: number } | null>(null)
   const [editOpenError, setEditOpenError] = useState('')
   // Editor settings the render request does not carry, saved with the video so Edit can put them back
@@ -5796,7 +6016,7 @@ export default function DashboardPage() {
     addCaptions: kind === 'upload' ? uploadAddCaptions : aiAddCaptions,
     captionOwn: kind === 'upload' ? uploadCaptionOwn : aiCaptionOwn,
     captionPreset, captionLayers, captionFontFamily, captionFontSize, captionColor, captionBold, captionItalic, captionUnderline,
-    captionPosition, captionBorderColor, captionBg, cutDeadSpace, steady, originalVolPick,
+    captionPosition, captionBorderColor, captionBg, cutDeadSpace, steady, polish, originalVolPick,
     musicName: libraryMusicName || musicFile?.name || null,
     musicExtracted: !!extractedMusicPath,
     logoOverlays: overlays.map((o) => !!o.isLogo),
@@ -5951,8 +6171,9 @@ export default function DashboardPage() {
           clipTexts,
           outputOrientation,
           resolution: aiResolution,
-          cutDeadSpace: cutDeadSpace && aiCaps.length === 0,
+          cutDeadSpace,
           steady,
+          polish,
           customCaptions: aiCaps,
           customCaptionStyle,
           overlays: overlayPayload,
@@ -6190,7 +6411,7 @@ export default function DashboardPage() {
       const res = await authFetch('/api/render-video', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, clipPaths, captionStyle, captionTextOnly: uploadTextActive && !uploadSpeechActive, musicPath, voiceovers, originalVolume: originalVol, musicVolume: musicVol, musicStart, captionScript: voiceScript?.lines?.join('\n') || undefined, musicUrl: libraryMusicUrl, musicTrackId: libraryMusicId || undefined, speechClipIndices: speechIndices, clipSettings, clipTexts, outputOrientation, clipTrims, resolution: uploadResolution, ideaId: filmCtx?.ideaId ?? null, ideaSource: filmCtx?.source ?? 'upload', ideaTitle: filmCtx?.title ?? null, ideaCaption: filmCtx?.caption ?? null, ideaTags: filmCtx?.tags ?? null, cutDeadSpace: cutDeadSpace && uploadCaps.length === 0, steady, customCaptions: uploadCaps, customCaptionStyle, overlays: overlayPayload, appearance: appearancePayload, madeWithBadge, editorState: editorStateFor('upload'), replacesRenderId: editingRender && clipPaths.some((cp) => editingRender.paths.includes(cp)) ? editingRender.id : undefined }),
+        body: JSON.stringify({ userId, clipPaths, captionStyle, captionTextOnly: uploadTextActive && !uploadSpeechActive, musicPath, voiceovers, originalVolume: originalVol, musicVolume: musicVol, musicStart, captionScript: voiceScript?.lines?.join('\n') || undefined, musicUrl: libraryMusicUrl, musicTrackId: libraryMusicId || undefined, speechClipIndices: speechIndices, clipSettings, clipTexts, outputOrientation, clipTrims, resolution: uploadResolution, ideaId: filmCtx?.ideaId ?? null, ideaSource: filmCtx?.source ?? 'upload', ideaTitle: filmCtx?.title ?? null, ideaCaption: filmCtx?.caption ?? null, ideaTags: filmCtx?.tags ?? null, cutDeadSpace, steady, polish, customCaptions: uploadCaps, customCaptionStyle, overlays: overlayPayload, appearance: appearancePayload, madeWithBadge, editorState: editorStateFor('upload'), replacesRenderId: editingRender && clipPaths.some((cp) => editingRender.paths.includes(cp)) ? editingRender.id : undefined }),
       })
 
       const data = await res.json()
@@ -6249,7 +6470,7 @@ export default function DashboardPage() {
       overlays?: { path: string; kind: 'image' | 'video'; x: number; y: number; size: number; start: number; end: number | null; cl?: number; cr?: number; ct?: number; cb?: number }[]
       appearance?: AppearanceSettings | null; madeWithBadge?: boolean; resolution?: 'high' | 'low' | '4k'; cutDeadSpace?: boolean; outputOrientation?: string | null
       ideaId?: string | null; ideaSource?: string | null
-      editor?: { addCaptions?: boolean; captionOwn?: boolean; captionPreset?: string; captionLayers?: CaptionLayers; captionFontFamily?: string; captionFontSize?: number | string; captionColor?: string; captionBold?: boolean | null; captionItalic?: boolean; captionUnderline?: boolean; captionPosition?: 'bottom' | 'top' | 'center'; captionBorderColor?: string; captionBg?: string | null; cutDeadSpace?: boolean; steady?: boolean; originalVolPick?: number | null; musicName?: string | null; musicExtracted?: boolean; logoOverlays?: boolean[] } | null
+      editor?: { addCaptions?: boolean; captionOwn?: boolean; captionPreset?: string; captionLayers?: CaptionLayers; captionFontFamily?: string; captionFontSize?: number | string; captionColor?: string; captionBold?: boolean | null; captionItalic?: boolean; captionUnderline?: boolean; captionPosition?: 'bottom' | 'top' | 'center'; captionBorderColor?: string; captionBg?: string | null; cutDeadSpace?: boolean; steady?: boolean; polish?: Partial<PolishSettings>; originalVolPick?: number | null; musicName?: string | null; musicExtracted?: boolean; logoOverlays?: boolean[] } | null
     }
     const p = row?.project as Saved | null | undefined
     if (error || !row || !p || !Array.isArray(p.clipPaths) || p.clipPaths.length === 0) {
@@ -6386,6 +6607,7 @@ export default function DashboardPage() {
       if (ed.captionBg !== undefined) setCaptionBg(ed.captionBg)
       setCutDeadSpace(typeof ed.cutDeadSpace === 'boolean' ? ed.cutDeadSpace : !!p.cutDeadSpace)
       setSteady(ed.steady !== false)
+      if (ed.polish && typeof ed.polish === 'object') setPolish({ ...DEFAULT_POLISH, ...ed.polish, endCard: { ...DEFAULT_POLISH.endCard, ...(ed.polish.endCard || {}) }, cover: { ...DEFAULT_POLISH.cover, ...(ed.polish.cover || {}) } })
       if (p.resolution) setUploadResolution(p.resolution)
       setMadeWithBadge(p.madeWithBadge !== false)
       setAppearance(p.appearance || { touchUp: 0, light: 0, look: 'none' })
@@ -6647,7 +6869,7 @@ export default function DashboardPage() {
         .ed-app .ed-stagebox > div { height: 100% !important; width: auto !important; max-width: 100%; min-width: 0 !important; margin: 0 !important; }
         .ed-app .ed-ctrl { flex-wrap: nowrap !important; }
         .ed-app .ed-ctrl > button:last-child { padding: 8px 14px !important; }
-        .ed-app .ed-tl { flex: none; max-height: 34vh; overflow-y: auto; overscroll-behavior: contain; }
+        .ed-app .ed-tl { flex: none; max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; }
         .ed-app > .ed-main { order: 3; flex: 0 1 auto; max-height: 50vh; max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; gap: 0 !important; background: var(--sand); border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(0,0,0,0.06); }
         @media (max-height: 720px) { .ed-app > .ed-main { max-height: 44vh; max-height: 44dvh; } }
         .ed-app > .ed-main.ed-mhide { display: none !important; }
@@ -8004,10 +8226,12 @@ export default function DashboardPage() {
               {edT(phone, 'voiceover', renderVoiceoverSection(voiceScript?.label))}
 
               {/* ── CAPTIONS ── */}
+              {edT(phone, 'text', renderTextCard('upload'))}
               {edT(phone, 'captions', renderCaptionsCard('upload'))}
               {edT(phone, 'overlay', renderOverlayCard())}
 
               {/* ── VIDEO SETTINGS ── */}
+              {edT(phone, 'finish', renderFinishCards())}
               {edT(phone, 'settings', <>{renderVideoSettings('upload')}{phone && renderPhoneBadgeToggle()}</>)}
 
               {/* ── Render ── */}
@@ -8126,7 +8350,7 @@ export default function DashboardPage() {
                 onRemoveTake={removeVoiceTake}
                 onMoveTake={moveVoiceTake}
               />}
-              {phone && <PhoneEditorNav tools={phoneTools(['clips', 'clip', 'crop', 'audio', 'extract', 'voiceover', 'captions', 'overlay', 'settings'])} active={mTool} onPick={pickPhoneTool} />}
+              {phone && <PhoneEditorNav tools={phoneTools(['clips', 'clip', 'crop', 'audio', 'extract', 'voiceover', 'text', 'captions', 'overlay', 'finish', 'settings'])} active={mTool} onPick={pickPhoneTool} />}
             </div>
           )}
 
@@ -8421,8 +8645,10 @@ export default function DashboardPage() {
                       </div>
                       {renderAudioSection('upload', voiceScript?.label)}
                       {renderVoiceoverSection(voiceScript?.label)}
+                      {renderTextCard('upload')}
                       {renderCaptionsCard('upload')}
                       {renderOverlayCard()}
+                      {renderFinishCards()}
                       {renderVideoSettings('upload')}
               {renderAppearanceCard()}
                       <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 10px' }}>Render time used: {stats.find((s) => s.label === 'Render time used')?.value}</p>
@@ -8728,10 +8954,12 @@ export default function DashboardPage() {
                     {edT(phoneAi, 'voiceover', renderVoiceoverSection(voiceScript?.label ?? (aiIdeaLines.length > 0 ? aiIdeaItem?.title || 'your idea' : undefined), aiIdeaLines.length === 0 && !voiceScript?.label ? aiIdeaItem?.title : undefined))}
 
                     {/* ── CAPTIONS ── */}
+                    {edT(phoneAi, 'text', renderTextCard('ai'))}
                     {edT(phoneAi, 'captions', renderCaptionsCard('ai'))}
                     {edT(phoneAi, 'overlay', renderOverlayCard())}
 
                     {/* ── VIDEO SETTINGS ── */}
+                    {edT(phoneAi, 'finish', renderFinishCards())}
                     {edT(phoneAi, 'settings', <>{renderVideoSettings('ai')}{phoneAi && renderPhoneBadgeToggle()}</>)}
 
                     {/* ── Render ── */}
@@ -8835,7 +9063,7 @@ export default function DashboardPage() {
                 onRemoveTake={removeVoiceTake}
                 onMoveTake={moveVoiceTake}
               />}
-              {phoneAi && <PhoneEditorNav tools={phoneTools([...(inStudio ? [] : ['idea']), 'clips', 'clip', 'crop', 'audio', 'extract', 'voiceover', 'captions', 'overlay', 'settings'])} active={mTool} onPick={pickPhoneTool} />}
+              {phoneAi && <PhoneEditorNav tools={phoneTools([...(inStudio ? [] : ['idea']), 'clips', 'clip', 'crop', 'audio', 'extract', 'voiceover', 'text', 'captions', 'overlay', 'finish', 'settings'])} active={mTool} onPick={pickPhoneTool} />}
             </div>
           )}
 

@@ -1,3 +1,4 @@
+import { cleanPolish } from "./polish";
 import express from "express";
 import cors from "cors";
 import { makeRenderQueue } from "./render-queue";
@@ -63,7 +64,7 @@ function setupApp() {
 
   app.post("/renders", async (req, res) => {
     try {
-      const { clips, musicSrc, voiceovers, originalVolume, musicVolume, musicStart, captionScript, outputOrientation, resolution, cutDeadSpace, steady, captionStyle, captionTextOnly, customCaptions, overlay, overlays, userId, renderId, watermark, callbackUrl } = req.body;
+      const { clips, musicSrc, voiceovers, originalVolume, musicVolume, musicStart, captionScript, outputOrientation, resolution, cutDeadSpace, steady, polish, captionStyle, captionTextOnly, customCaptions, overlay, overlays, userId, renderId, watermark, callbackUrl } = req.body;
 
       if (!Array.isArray(clips) || clips.length === 0) {
         res.status(400).json({ error: "clips array is required" });
@@ -153,6 +154,7 @@ function setupApp() {
         outputHeight,
         cutDeadSpace: cutDeadSpace === true,
         steady: steady === true,
+        polish: cleanPolish(polish),
         crf,
         captionStyle: normalizedCaptionStyle,
         captionTextOnly: captionTextOnly === true,
@@ -200,7 +202,7 @@ function setupApp() {
       return;
     }
 
-    const completed = job.status === "completed" ? job as { videoUrl: string; durationSeconds: number } : null;
+    const completed = job.status === "completed" ? job as { videoUrl: string; durationSeconds: number; coverUrl?: string; feedUrl?: string } : null;
 
     res.json({
       status: job.status === "completed" ? "done" : job.status,
@@ -211,6 +213,8 @@ function setupApp() {
         : 0,
       outputUrl: completed ? completed.videoUrl : null,
       durationSeconds: completed ? completed.durationSeconds : null,
+      coverUrl: completed?.coverUrl ?? null,
+      feedUrl: completed?.feedUrl ?? null,
       error: job.status === "failed" ? (job as { error: string }).error : null,
     });
   });

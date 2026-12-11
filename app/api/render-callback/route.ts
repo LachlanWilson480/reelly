@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
   if (!ok) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   try {
-    const { renderId, status, outputUrl, durationSeconds } = await req.json()
+    const { renderId, status, outputUrl, durationSeconds, coverUrl, feedUrl } = await req.json()
     if (typeof renderId !== 'string' || !/^[0-9a-f-]{36}$/i.test(renderId)) {
       return NextResponse.json({ error: 'Invalid render id' }, { status: 400 })
     }
@@ -22,6 +22,8 @@ export async function POST(req: NextRequest) {
       status,
       outputUrl: typeof outputUrl === 'string' ? outputUrl : null,
       durationSeconds: typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) ? durationSeconds : null,
+      coverUrl: typeof coverUrl === 'string' && /^https:\/\//.test(coverUrl) ? coverUrl : null,
+      feedUrl: typeof feedUrl === 'string' && /^https:\/\//.test(feedUrl) ? feedUrl : null,
     })
     if (!row) return NextResponse.json({ error: 'Render not found' }, { status: 404 })
     return NextResponse.json({ ok: true })

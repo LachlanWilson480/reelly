@@ -34,6 +34,13 @@ export async function GET(req: NextRequest) {
       if (!claimed || claimed.length === 0) continue
 
       const results: Record<string, Result> = { ...(post.results || {}) }
+      // The cover image made with the video, when there is one (Instagram uses it as the Reel cover)
+      let coverUrl: string | null = null
+      if (post.video_url) {
+        const { data: rr } = await supabaseAdmin.from('renders').select('project').eq('user_id', post.user_id).eq('output_url', post.video_url).limit(1).maybeSingle()
+        const cu = (rr?.project as { coverUrl?: unknown } | null)?.coverUrl
+        if (typeof cu === 'string' && /^https:\/\//.test(cu)) coverUrl = cu
+      }
       const { data: conns } = await supabaseAdmin.from('social_connections').select('*').eq('user_id', post.user_id).in('platform', post.platforms)
       for (const platform of post.platforms as string[]) {
         if (!isPlatform(platform) || results[platform]?.status === 'posted') continue
@@ -41,7 +48,7 @@ export async function GET(req: NextRequest) {
         if (!conn || conn.status !== 'connected' || !isConfigured(platform)) { results[platform] = { status: 'not_connected', error: 'Account not connected' }; continue }
         if (!post.video_url) { results[platform] = { status: 'failed', error: 'No video attached' }; continue }
         try {
-          const out = await postVideo(conn, { title: post.title, caption: post.caption || '', videoUrl: post.video_url, tiktok: post.tiktok_options })
+          const out = await postVideo(conn, { title: post.title, caption: post.caption || '', videoUrl: post.video_url, tiktok: post.tiktok_options, coverUrl })
           results[platform] = { status: 'posted', id: out.id, url: out.url }
         } catch (e) {
           results[platform] = { status: 'failed', error: (e instanceof Error ? e.message : 'Unknown error').slice(0, 300) }

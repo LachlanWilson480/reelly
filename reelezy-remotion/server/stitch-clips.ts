@@ -4,6 +4,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { steadyFilter } from './stabilize';
+import { reframeFilter } from './reframe';
+import { VOICE_CLEAN, duckFilter, evenLoudness } from './polish';
 
 const execFileAsync = promisify(execFile);
 const FFMPEG_PATH = process.env.FFMPEG_PATH || `${process.env.HOME}/bin/ffmpeg`;
@@ -30,6 +32,10 @@ type ClipInput = {
   transition?: string; // transition INTO this clip from previous
   // Steady shaky handheld footage before anything else is done to the picture
   steady?: boolean;
+  // Clean up the voice: rumble, hiss and background noise removed
+  cleanVoice?: boolean;
+  // A wide clip in a portrait video fills the screen, following the person's face
+  reframe?: boolean;
   // The part of the picture to keep, as shares of the width and height (0 to 1). The kept part is fitted
   // inside the frame without stretching.
   crop?: { x: number; y: number; w: number; h: number };
@@ -221,7 +227,7 @@ export async function stitchClips(
   outputHeight: number,
   port: number | string,
   crf: number = 28,
-  voiceover?: { takes?: { url: string; start: number; duration: number; volume?: number }[]; originalVolume?: number; musicVolume?: number; musicStart?: number }
+  voiceover?: { takes?: { url: string; start: number; duration: number; volume?: number }[]; originalVolume?: number; musicVolume?: number; musicStart?: number; duck?: boolean; evenLoudness?: boolean }
 ): Promise<{ httpUrl: string; cleanup: () => void; clipSpans: { start: number; end: number }[] }> {
   // Where the music sits: pushed later into the video, or with the start of the song skipped
   const musicPlace = musicPlacement(voiceover?.musicStart);
@@ -236,8 +242,16 @@ export async function stitchClips(
 
     // A clip moved or zoomed on the preview needs its real size to be placed exactly
     const size = cleanPlace(clip.place) ? await getDisplaySize(clip.localPath) : null;
-    let vf = buildVideoFilter(clip, outputWidth, outputHeight, size);
     const trimStart = clip.trimStart ?? 0;
+    // A wide clip in a portrait video: crop it to follow the person, then it fills the frame instead of sitting
+    // small between black bars
+    let rf: string | null = null;
+    if (clip.reframe && clip.letterbox && !cleanCrop(clip.crop) && !cleanPlace(clip.place) && !clip.rotate) {
+      rf = await reframeFilter(clip.localPath, outputWidth, outputHeight, trimStart, clip.trimLength);
+    }
+    let vf = buildVideoFilter(rf ? { ...clip, letterbox: false } : clip, outputWidth, outputHeight, size);
+    if (rf) vf = `${rf},${vf}`;
+    // Steadying goes first of all, on the picture as it was filmed
     if (clip.steady) {
       console.info(`Steadying clip ${i + 1}/${clips.length}`);
       const st = await steadyFilter(clip.localPath, trimStart, clip.trimLength);
@@ -257,6 +271,7 @@ export async function stitchClips(
     args.push('-vf', speed !== 1 ? `${vf},setpts=PTS/${speed}` : vf);
 
     const audioFilters: string[] = [];
+    if (clip.cleanVoice && withSound) audioFilters.push(VOICE_CLEAN);
     if (speed !== 1) {
       // atempo only accepts 0.5 to 2, so chain it. Sound at extreme speeds is silent, as it would only be noise.
       let rest = speed;
@@ -363,7 +378,8 @@ export async function stitchClips(
     // music sits lower again, the voiceover stays at full volume.
     const parts: string[] = [`[0:a]volume=${Math.min(1, Math.max(0, voiceover.originalVolume ?? 0.35)).toFixed(2)}[orig]`];
     const labels = ['[orig]'];
-    if (musicIdx > 0) { parts.push(`[${musicIdx}:a]${musicPlace}volume=${Math.min(1, Math.max(0, voiceover.musicVolume ?? 0.3)).toFixed(2)}[mus]`); labels.push('[mus]'); }
+    const duck = voiceover.duck === true && musicIdx > 0;
+    if (musicIdx > 0) { parts.push(`[${musicIdx}:a]${musicPlace}volume=${Math.min(1, Math.max(0, voiceover.musicVolume ?? 0.3)).toFixed(2)}[mus]`); if (!duck) labels.push('[mus]'); }
 
     // Each take is placed where the user recorded it. A take recorded later replaces an
     // earlier one wherever they overlap, so the earlier take is silenced for that stretch.
@@ -382,7 +398,14 @@ export async function stitchClips(
       labels.push(`[vo${i}]`);
     });
     // amix divides each input by the input count, so multiply back up and guard against clipping
-    parts.push(`${labels.join('')}amix=inputs=${labels.length}:duration=first:dropout_transition=0,volume=${labels.length},alimiter=limit=0.95[aout]`);
+    if (duck) {
+      // Voices first, then the music pushed down wherever someone is talking, then both together
+      parts.push(`${labels.join('')}amix=inputs=${labels.length}:duration=first:dropout_transition=0,volume=${labels.length},asplit=2[speech][sc]`);
+      parts.push(duckFilter('[mus]', '[sc]', '[musd]'));
+      parts.push(`[speech][musd]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]`);
+    } else {
+      parts.push(`${labels.join('')}amix=inputs=${labels.length}:duration=first:dropout_transition=0,volume=${labels.length},alimiter=limit=0.95[aout]`);
+    }
 
     args.push(
       '-filter_complex', parts.join(';'),
@@ -403,7 +426,10 @@ export async function stitchClips(
       '-y',
       '-i', stitchedPath,
       '-i', musicUrl,
-      '-filter_complex', `[0:a]volume=${Math.min(1, Math.max(0, voiceover?.originalVolume ?? 1)).toFixed(2)}[a0];[1:a]${musicPlace}volume=${Math.min(1, Math.max(0, voiceover?.musicVolume ?? 0.35)).toFixed(2)}[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]`,
+      '-filter_complex', voiceover?.duck
+        // The clips' own sound also steers the music: it dips while someone in the clips is talking
+        ? `[0:a]volume=${Math.min(1, Math.max(0, voiceover?.originalVolume ?? 1)).toFixed(2)},asplit=2[a0][sc];[1:a]${musicPlace}volume=${Math.min(1, Math.max(0, voiceover?.musicVolume ?? 0.35)).toFixed(2)}[m];${duckFilter('[m]', '[sc]', '[a1]')};[a0][a1]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]`
+        : `[0:a]volume=${Math.min(1, Math.max(0, voiceover?.originalVolume ?? 1)).toFixed(2)}[a0];[1:a]${musicPlace}volume=${Math.min(1, Math.max(0, voiceover?.musicVolume ?? 0.35)).toFixed(2)}[a1];[a0][a1]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]`,
       '-map', '0:v',
       '-map', '[aout]',
       '-c:v', 'copy',
@@ -427,6 +453,12 @@ export async function stitchClips(
       mixedPath,
     ]);
     finalPath = mixedPath;
+  }
+
+  // Even loudness across the whole video, after the music and voiceover are in
+  if (voiceover?.evenLoudness) {
+    const ev = await evenLoudness(finalPath);
+    if (ev) { cleanups.push(ev.cleanup); finalPath = ev.outputPath; }
   }
 
   // Step 4: copy to renders dir
