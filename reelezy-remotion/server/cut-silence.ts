@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { midVideo } from './encode';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -128,11 +129,8 @@ async function extractSegments(inputPath: string, segments: Segment[], outputPat
     '-i', inputPath,
     '-vf', `select='${vSelects}',setpts=N/FRAME_RATE/TB`,
     '-af', `aselect='${aSelects}',asetpts=N/SR/TB`,
-    '-c:v', 'libx264',
-    '-preset', 'fast',
-    '-crf', '23',
-    '-c:a', 'aac',
-    '-pix_fmt', 'yuv420p',
+    ...midVideo(),
+    '-c:a', 'aac', '-b:a', '320k',
     '-movflags', '+faststart',
     outputPath,
   ]);

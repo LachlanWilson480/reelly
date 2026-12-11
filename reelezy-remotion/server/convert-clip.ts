@@ -42,10 +42,12 @@ function getRotation(inputPath: string): Promise<number> {
 function convertToMp4(inputPath: string, outputPath: string, rotation: number, recorded = false): Promise<void> {
   return new Promise((resolve, reject) => {
     const outputOptions = [
+      // Quick, high quality in-between file (see encode.ts). It used to be lossless at a slow setting, the slowest step.
       '-c:v libx264',
-      '-preset fast',
-      recorded ? '-crf 20' : '-crf 0',
+      '-preset ultrafast',
+      '-crf 15',
       '-c:a aac',
+      '-b:a 320k',
       '-movflags +faststart',
       '-pix_fmt yuv420p',
     ];

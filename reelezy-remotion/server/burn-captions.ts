@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { midVideo } from './encode';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -279,10 +280,7 @@ export async function burnCaptions(
       '-y',
       '-i', currentInput,
       '-vf', batches[b].join(','),
-      '-c:v', 'libx264',
-      '-preset', is4K ? 'veryfast' : 'fast',
-      '-crf', is4K ? '22' : '18',
-      ...(is4K ? ['-maxrate', '16M', '-bufsize', '32M'] : []),
+      ...midVideo(outputWidth, outputHeight),
       '-c:a', 'copy',
       '-movflags', '+faststart',
       batchOutput,

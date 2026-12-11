@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { midVideo } from './encode';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -212,9 +213,8 @@ async function applyTransition(
     `[0:a][1:a]acrossfade=d=${TRANSITION_DURATION}[aout]`,
     '-map', '[vout]',
     '-map', '[aout]',
-    '-c:v', 'libx264', '-preset', 'fast', '-crf', '28',
-    '-c:a', 'aac',
-    '-pix_fmt', 'yuv420p',
+    ...midVideo(),
+    '-c:a', 'aac', '-b:a', '320k',
     '-movflags', '+faststart',
     outputPath,
   ]);
@@ -294,9 +294,10 @@ export async function stitchClips(
 
     // 4K is much heavier: encode a little faster and cap the bitrate so the file stays a size we can upload
     const is4K = Math.max(outputWidth, outputHeight) >= 3840;
-    args.push('-c:v', 'libx264', '-preset', is4K ? 'veryfast' : 'fast', '-crf', String(crf), '-pix_fmt', 'yuv420p');
-    if (is4K) args.push('-maxrate', '16M', '-bufsize', '32M');
-    args.push('-c:a', 'aac', '-ar', '48000', '-ac', '2');
+    // The proper compression (crf) happens once at the end of the render; this is a quick in-between file
+    void crf; void is4K;
+    args.push(...midVideo(outputWidth, outputHeight));
+    args.push('-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2');
     args.push('-pix_fmt', 'yuv420p');
     args.push('-movflags', '+faststart');
     args.push(outPath);
@@ -421,7 +422,7 @@ export async function stitchClips(
       '-map', '0:v',
       '-map', '[aout]',
       '-c:v', 'copy',
-      '-c:a', 'aac',
+      '-c:a', 'aac', '-b:a', '320k',
       '-movflags', '+faststart',
       mixedPath,
     );
@@ -442,7 +443,7 @@ export async function stitchClips(
       '-map', '0:v',
       '-map', '[aout]',
       '-c:v', 'copy',
-      '-c:a', 'aac',
+      '-c:a', 'aac', '-b:a', '320k',
       '-movflags', '+faststart',
       mixedPath,
     ]);
@@ -457,7 +458,7 @@ export async function stitchClips(
       '-i', stitchedPath,
       '-af', `volume=${Math.min(1, Math.max(0, voiceover.originalVolume)).toFixed(2)}`,
       '-c:v', 'copy',
-      '-c:a', 'aac',
+      '-c:a', 'aac', '-b:a', '320k',
       '-movflags', '+faststart',
       mixedPath,
     ]);

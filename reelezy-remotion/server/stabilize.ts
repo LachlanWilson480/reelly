@@ -48,7 +48,7 @@ export async function steadyFilter(input: string, trimStart?: number, trimLength
     return null;
   }
   return {
-    filter: `vidstabtransform=input=${trf}:smoothing=${SMOOTHING}:optzoom=1:zoomspeed=0.25:interpol=bicubic,unsharp=5:5:0.6:3:3:0.3`,
+    filter: `vidstabtransform=input=${trf}:smoothing=${SMOOTHING}:optzoom=1:zoomspeed=0.25:interpol=bilinear,unsharp=3:3:0.5`,
     cleanup,
   };
 }

@@ -63,14 +63,16 @@ export function cleanPolish(raw: unknown): Polish {
 // ---------- Voice ----------
 
 // Cuts rumble below 80Hz and the steady hiss, hum and wind noise under the voice. Goes on each clip's sound.
-export const VOICE_CLEAN = 'highpass=f=80,afftdn=nr=14:nf=-40:tn=1';
+// Gentle on purpose: strong noise removal (it was nr=14 with noise tracking) made voices sound muffled and underwater.
+// This only takes off low rumble and a light layer of steady background hiss, and leaves the voice itself alone.
+export const VOICE_CLEAN = 'highpass=f=70,afftdn=nr=6:nf=-50:tn=0';
 
 // Brings the whole video to the loudness Instagram and TikTok expect, so it is not much quieter or louder than
 // the videos around it in the feed
 export async function evenLoudness(input: string): Promise<{ outputPath: string; cleanup: () => void } | null> {
   const out = tmpFile('mp4');
   try {
-    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', '-i', input, '-map', '0:v', '-map', '0:a', '-c:v', 'copy', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out], { timeout: 5 * 60 * 1000 });
+    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', '-i', input, '-map', '0:v', '-map', '0:a', '-c:v', 'copy', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', '48000', '-c:a', 'aac', '-b:a', '320k', '-b:a', '192k', '-movflags', '+faststart', out], { timeout: 5 * 60 * 1000 });
     return { outputPath: out, cleanup: remove(out) };
   } catch (e) {
     console.warn('Loudness step skipped:', e instanceof Error ? e.message.slice(0, 200) : e);
@@ -194,7 +196,7 @@ export async function makeEndCard(card: EndCard, W: number, H: number): Promise<
     layers.push(`fade=t=in:st=0:d=0.25`, 'format=yuv420p');
     chain.push(`${last}${layers.join(',')}[vout]`);
 
-    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', ...inputs, '-filter_complex', chain.join(';'), '-map', '[vout]', '-map', '1:a', '-t', String(seconds), '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { timeout: 2 * 60 * 1000 });
+    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', ...inputs, '-filter_complex', chain.join(';'), '-map', '[vout]', '-map', '1:a', '-t', String(seconds), '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], { timeout: 2 * 60 * 1000 });
     // Everything but the card itself
     cleanups.slice(1).forEach((c) => c());
     return { path: out, seconds, cleanup: remove(out) };
@@ -248,7 +250,7 @@ export async function makeFeedCopy(video: string, W: number, H: number): Promise
   const out = tmpFile('mp4');
   try {
     const ch = Math.round((W * 5) / 4 / 2) * 2;
-    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', '-i', video, '-vf', `crop=${W}:${ch}:0:(ih-${ch})/2`, '-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', out], { timeout: 10 * 60 * 1000 });
+    await execFileAsync(FFMPEG_PATH, ['-y', '-v', 'error', '-i', video, '-vf', `crop=${W}:${ch}:0:(ih-${ch})/2`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', out], { timeout: 10 * 60 * 1000 });
     return { path: out, cleanup: remove(out) };
   } catch (e) {
     console.warn('Feed copy skipped:', e instanceof Error ? e.message.slice(0, 300) : e);

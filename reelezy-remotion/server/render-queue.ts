@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { finalVideo } from './encode';
 import path from "node:path";
 import { ensureMp4 } from "./convert-clip";
 import { cutSilence, mapThroughKeep, type Segment } from "./cut-silence";
@@ -332,24 +333,29 @@ export const makeRenderQueue = ({
         }
       }
 
-      // Watermark step (free plan)
-      if (watermark) {
+      // Final step: the one proper compression of the whole video (every step before saved a quick, high quality file,
+      // see encode.ts). The free plan's watermark is drawn in this same pass.
+      {
+        setProgress(jobId, 90, job.data, cancel);
+        console.info(`[${jobId}] Final compression${watermark ? ' with watermark' : ''}`);
         const { execFile } = require('node:child_process');
         const { promisify } = require('node:util');
         const execFileAsync = promisify(execFile);
         const FFMPEG_PATH = process.env.FFMPEG_PATH || '/usr/bin/ffmpeg';
-        const watermarkedPath = path.join(path.resolve('renders'), `${randomUUID()}-watermarked.mp4`);
+        const donePath = path.join(path.resolve('renders'), `${randomUUID()}-final-small.mp4`);
         const wmText = 'reelezy.com';
         const drawtext = `drawtext=text='${wmText}':fontsize=36:fontcolor=white@0.5:borderw=2:bordercolor=black@0.5:x=(w-text_w)/2:y=(h-text_h)/2`;
         await execFileAsync(FFMPEG_PATH, [
           '-y', '-i', finalPath,
-          '-vf', drawtext,
-          '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28',
+          ...(watermark ? ['-vf', drawtext] : []),
+          ...finalVideo(typeof crf === 'number' ? crf : 28, outputWidth, outputHeight),
           '-c:a', 'copy', '-movflags', '+faststart',
-          watermarkedPath,
-        ]);
-        tmpCleanups.push(() => { try { require('node:fs').unlinkSync(finalPath); } catch {} });
-        finalPath = watermarkedPath;
+          donePath,
+        ], { maxBuffer: 16 * 1024 * 1024 });
+        const before = finalPath;
+        tmpCleanups.push(() => { try { require('node:fs').unlinkSync(before); } catch {} });
+        finalPath = donePath;
+        if (cancelled) throw new Error('Cancelled');
       }
 
       // Measure duration
