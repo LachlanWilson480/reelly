@@ -36,6 +36,8 @@ type ClipInput = {
   cleanVoice?: boolean;
   // A wide clip in a portrait video fills the screen, following the person's face
   reframe?: boolean;
+  // How a landscape clip fills a portrait video: crop (follows the person) or blur (blurred copy behind it)
+  landscape?: 'crop' | 'blur';
   // The part of the picture to keep, as shares of the width and height (0 to 1). The kept part is fitted
   // inside the frame without stretching.
   crop?: { x: number; y: number; w: number; h: number };
@@ -123,6 +125,11 @@ function buildVideoFilter(clip: ClipInput, outputWidth: number, outputHeight: nu
     // The kept part fills as much of the frame as it can without stretching, with black around it if needed
     filters.push(`scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2`);
     filters.push(`pad=${outputWidth}:${outputHeight}:(ow-iw)/2:(oh-ih)/2:black`);
+  } else if (clip.letterbox && clip.landscape === 'blur' && outputHeight > outputWidth) {
+    // Landscape clip in a portrait video: the whole clip in the middle, with a blurred, filled copy of it behind.
+    // The copy is blurred small (cheaper) then scaled up.
+    const bw = Math.max(2, Math.round(outputWidth / 8 / 2) * 2), bh = Math.max(2, Math.round(outputHeight / 8 / 2) * 2);
+    filters.push(`split=2[lbbg][lbfg];[lbbg]scale=${bw}:${bh}:force_original_aspect_ratio=increase,crop=${bw}:${bh},boxblur=6:2,scale=${outputWidth}:${outputHeight},eq=brightness=-0.06[lbb];[lbfg]scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2[lbf];[lbb][lbf]overlay=(W-w)/2:(H-h)/2`);
   } else if (clip.letterbox) {
     // Landscape clip: fit inside portrait frame with black bars
     filters.push(`scale='if(gt(iw,${outputWidth}),${outputWidth},iw)':'if(gt(ih,${outputHeight}),${outputHeight},ih)':force_original_aspect_ratio=decrease`);
@@ -246,8 +253,10 @@ export async function stitchClips(
     // A wide clip in a portrait video: crop it to follow the person, then it fills the frame instead of sitting
     // small between black bars
     let rf: string | null = null;
-    if (clip.reframe && clip.letterbox && !cleanCrop(clip.crop) && !cleanPlace(clip.place) && !clip.rotate) {
+    if ((clip.reframe || clip.landscape === 'crop') && clip.letterbox && !cleanCrop(clip.crop) && !cleanPlace(clip.place) && !clip.rotate && outputHeight > outputWidth) {
       rf = await reframeFilter(clip.localPath, outputWidth, outputHeight, trimStart, clip.trimLength);
+      // No face found: crop the middle instead, so "Crop & zoom" still fills the screen
+      if (!rf && clip.landscape === 'crop') rf = `crop=trunc(ih*${(outputWidth / outputHeight).toFixed(5)}/2)*2:ih:(iw-ow)/2:0`;
     }
     let vf = buildVideoFilter(rf ? { ...clip, letterbox: false } : clip, outputWidth, outputHeight, size);
     if (rf) vf = `${rf},${vf}`;

@@ -5047,7 +5047,7 @@ export default function DashboardPage() {
       steady ? 'Shaky footage steadied (zooms in slightly)' : '',
       polish.cleanVoice ? 'Voice cleaned up and volume evened out' : '',
       polish.duckMusic ? 'Music dips while someone talks' : '',
-      polish.reframe ? 'Wide clips fill the screen, following faces' : '',
+      (m === 'upload' ? uploadLandscapeSlots.size : aiLandscapeSteps.size) > 0 ? ((m === 'upload' ? landscapeHandling : aiLandscapeHandling) === 'crop' ? 'Landscape clips fill the screen, following the person' : (m === 'upload' ? landscapeHandling : aiLandscapeHandling) === 'blur' ? 'Landscape clips get blurred bars' : '') : '',
       polish.endCard.on ? 'Ending card added' : '',
       polish.cover.on ? 'Cover image made' : '',
       polish.feedCopy ? 'A 4:5 copy for feeds made too' : '',
@@ -5068,7 +5068,6 @@ export default function DashboardPage() {
       {toggleRow(polish.cleanVoice, (v) => patchPolish({ cleanVoice: v }), 'Clean up my voice', 'Takes out wind, hum and background noise, and evens out the volume so it matches other videos in the feed.', 'cv')}
       {toggleRow(polish.duckMusic, (v) => patchPolish({ duckMusic: v }), 'Lower the music while someone talks', 'The music dips under speech and comes back up in the gaps.', 'dm')}
       {toggleRow(polish.cutFillers, (v) => patchPolish({ cutFillers: v }), 'Cut "um"s and "uh"s', 'Listens for filler words and cuts them out. Clips you trimmed by hand are left as they are.', 'cf')}
-      {toggleRow(polish.reframe, (v) => patchPolish({ reframe: v }), 'Fill the screen with wide clips', 'Sideways clips are cropped to fill the screen and follow the person, instead of showing black bars. Clips you cropped or moved yourself are left alone.', 'rf')}
       {toggleRow(polish.feedCopy, (v) => patchPolish({ feedCopy: v }), 'Also make a 4:5 copy for feeds', 'A second version in the shape Facebook and Instagram feeds show best. Text near the very top or bottom may be cut off.', 'fc')}
     </div>
   )
@@ -6050,7 +6049,7 @@ export default function DashboardPage() {
       const clipPaths: string[] = []
       const speechIndices: number[] = []
       const clipTrims: { duration: number; trimStart?: number; trimLength?: number }[] = []
-      const clipSettings: { letterbox?: boolean; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }[] = []
+      const clipSettings: { letterbox?: boolean; landscape?: 'crop' | 'blur' | 'bars'; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }[] = []
       const clipTexts: string[][] = []
       let anyLandscape = false
 
@@ -6097,7 +6096,7 @@ export default function DashboardPage() {
         clipTrims.push({ duration: result.duration, trimStart: result.trimStart, trimLength: result.trimLength })
         if (result.isLandscape) {
           anyLandscape = true
-          clipSettings.push({ letterbox: true, speed: aiSpeeds[result.stepIndex], volume: aiVols[result.stepIndex] === undefined ? undefined : aiVols[result.stepIndex] / 100, muted: aiMuted[result.stepIndex] || undefined, crop: aiCrops[result.stepIndex], place: aiPlaces[result.stepIndex], appearance: aiLooks[result.stepIndex] })
+          clipSettings.push({ letterbox: true, landscape: aiLandscapeHandling === 'landscape' ? 'bars' : aiLandscapeHandling, speed: aiSpeeds[result.stepIndex], volume: aiVols[result.stepIndex] === undefined ? undefined : aiVols[result.stepIndex] / 100, muted: aiMuted[result.stepIndex] || undefined, crop: aiCrops[result.stepIndex], place: aiPlaces[result.stepIndex], appearance: aiLooks[result.stepIndex] })
         } else {
           clipSettings.push({ speed: aiSpeeds[result.stepIndex], volume: aiVols[result.stepIndex] === undefined ? undefined : aiVols[result.stepIndex] / 100, muted: aiMuted[result.stepIndex] || undefined, crop: aiCrops[result.stepIndex], place: aiPlaces[result.stepIndex], appearance: aiLooks[result.stepIndex] })
         }
@@ -6305,7 +6304,7 @@ export default function DashboardPage() {
     try {
       const clipPaths: string[] = []
       const clipTrims: { duration: number; trimStart?: number; trimLength?: number }[] = []
-      const clipSettings: { letterbox?: boolean; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }[] = []
+      const clipSettings: { letterbox?: boolean; landscape?: 'crop' | 'blur' | 'bars'; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }[] = []
       const clipTexts: string[][] = []
       const speechIndices: number[] = []
       let anyLandscape = false
@@ -6354,7 +6353,7 @@ export default function DashboardPage() {
         clipTrims.push({ duration: result.duration, trimStart: result.trimStart, trimLength: result.trimLength })
         if (result.isLandscape || filmLandscapeOut) {
           anyLandscape = true
-          clipSettings.push({ letterbox: true, speed: uploadSpeeds[result.slotId], volume: uploadVols[result.slotId] === undefined ? undefined : uploadVols[result.slotId] / 100, muted: uploadMuted[result.slotId] || undefined, crop: uploadCrops[result.slotId], place: uploadPlaces[result.slotId], appearance: uploadLooks[result.slotId] })
+          clipSettings.push({ letterbox: true, landscape: landscapeHandling === 'landscape' ? 'bars' : landscapeHandling, speed: uploadSpeeds[result.slotId], volume: uploadVols[result.slotId] === undefined ? undefined : uploadVols[result.slotId] / 100, muted: uploadMuted[result.slotId] || undefined, crop: uploadCrops[result.slotId], place: uploadPlaces[result.slotId], appearance: uploadLooks[result.slotId] })
         } else {
           clipSettings.push({ speed: uploadSpeeds[result.slotId], volume: uploadVols[result.slotId] === undefined ? undefined : uploadVols[result.slotId] / 100, muted: uploadMuted[result.slotId] || undefined, crop: uploadCrops[result.slotId], place: uploadPlaces[result.slotId], appearance: uploadLooks[result.slotId] })
         }
@@ -6462,7 +6461,7 @@ export default function DashboardPage() {
     if (uploadSlots.some((id) => uploadSlotFiles[id]) && !window.confirm('The clips in your editor will be replaced by this video. Carry on?')) return
     setEditOpenError('')
     const { data: row, error } = await supabase.from('renders').select('*').eq('id', renderId).eq('user_id', userId).maybeSingle()
-    type SavedClipSetting = { letterbox?: boolean; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }
+    type SavedClipSetting = { letterbox?: boolean; landscape?: 'crop' | 'blur' | 'bars'; speed?: number; volume?: number; muted?: boolean; crop?: ClipCrop; place?: ClipPlace; appearance?: AppearanceSettings }
     type Saved = {
       clipPaths: string[]; clipTrims?: { duration?: number; trimStart?: number; trimLength?: number }[]; clipSettings?: SavedClipSetting[]; clipTexts?: string[][]
       speechClipIndices?: number[]; voiceovers?: { path: string; start: number; duration: number; volume?: number }[]; musicPath?: string | null; musicUrl?: string | null
@@ -6536,6 +6535,7 @@ export default function DashboardPage() {
         if (cs.place) places[i] = cs.place
         if (cs.appearance) looks[i] = cs.appearance
         if (cs.letterbox) wide.add(i)
+        if (cs.landscape) setLandscapeHandling(cs.landscape === 'bars' ? 'landscape' : cs.landscape)
         const tx = (p.clipTexts?.[i] || []).filter(Boolean)
         if (ed.captionOwn) { if (tx.length) own[i] = tx.join(' ') } else screen[i] = tx.join(' ')
       }
@@ -8210,13 +8210,16 @@ export default function DashboardPage() {
                   <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
                     <p style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: 'var(--ink)' }}>How should landscape clips appear?</p>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      {[{ id: 'crop', label: 'Crop & zoom' }, { id: 'blur', label: 'Blurred bars' }, { id: 'landscape', label: 'Keep as-is' }].map((opt) => (
-                        <button key={opt.id} type="button" onClick={() => setLandscapeHandling(opt.id as 'crop' | 'blur' | 'landscape')}
+                      {[{ id: 'crop', label: 'Crop & zoom' }, { id: 'blur', label: 'Blurred bars' }, { id: 'landscape', label: 'Keep as-is (black bars)' }].map((opt) => (
+                        <button key={opt.id} type="button" aria-pressed={landscapeHandling === opt.id} onClick={() => setLandscapeHandling(opt.id as 'crop' | 'blur' | 'landscape')}
                           style={{ padding: '6px 12px', borderRadius: 4, border: landscapeHandling === opt.id ? '2px solid var(--coral)' : '1px solid var(--line)', background: landscapeHandling === opt.id ? 'rgba(255,106,77,0.08)' : 'var(--card-bg)', fontSize: 12, color: landscapeHandling === opt.id ? 'var(--coral)' : 'var(--ink)', cursor: 'pointer', fontWeight: landscapeHandling === opt.id ? 600 : 400 }}>
                           {opt.label}
                         </button>
                       ))}
                     </div>
+                    <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, margin: '8px 0 0' }}>
+                      {landscapeHandling === 'crop' ? 'Fills the screen and follows the person in the clip.' : landscapeHandling === 'blur' ? 'The whole clip, with a blurred copy of it filling the space above and below.' : 'The whole clip, with black above and below.'} The preview shows black bars: the finished video uses your choice.
+                    </p>
                   </div>
                 )}
               </div>)}
@@ -8941,10 +8944,13 @@ export default function DashboardPage() {
                         <div style={{ marginTop: 16 }}>
                           <p style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Landscape clips: how should they appear?</p>
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            {[{ id: 'crop', label: 'Crop & zoom' }, { id: 'blur', label: 'Blurred bars' }, { id: 'landscape', label: 'Keep landscape' }].map((opt) => (
-                              <button key={opt.id} type="button" onClick={() => setAiLandscapeHandling(opt.id as 'crop' | 'blur' | 'landscape')} style={{ padding: '7px 14px', borderRadius: 4, border: aiLandscapeHandling === opt.id ? '2px solid var(--coral)' : '1px solid var(--line)', background: 'var(--card-bg)', fontSize: 12, color: 'var(--ink)', cursor: 'pointer' }}>{opt.label}</button>
+                            {[{ id: 'crop', label: 'Crop & zoom' }, { id: 'blur', label: 'Blurred bars' }, { id: 'landscape', label: 'Keep as-is (black bars)' }].map((opt) => (
+                              <button key={opt.id} type="button" aria-pressed={aiLandscapeHandling === opt.id} onClick={() => setAiLandscapeHandling(opt.id as 'crop' | 'blur' | 'landscape')} style={{ padding: '7px 14px', borderRadius: 4, border: aiLandscapeHandling === opt.id ? '2px solid var(--coral)' : '1px solid var(--line)', background: 'var(--card-bg)', fontSize: 12, color: 'var(--ink)', cursor: 'pointer' }}>{opt.label}</button>
                             ))}
                           </div>
+                    <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, margin: '8px 0 0' }}>
+                      {aiLandscapeHandling === 'crop' ? 'Fills the screen and follows the person in the clip.' : aiLandscapeHandling === 'blur' ? 'The whole clip, with a blurred copy of it filling the space above and below.' : 'The whole clip, with black above and below.'} The preview shows black bars: the finished video uses your choice.
+                    </p>
                         </div>
                       )}
                     </div>)}

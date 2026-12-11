@@ -23,6 +23,7 @@ type IncomingClip = {
   flipH?: boolean;
   flipV?: boolean;
   letterbox?: boolean;
+  landscape?: string;
   transition?: string;
   captionTexts?: unknown;
   crop?: unknown;
@@ -109,6 +110,7 @@ function setupApp() {
           flipH: clip.flipH,
           flipV: clip.flipV,
           letterbox: clip.letterbox,
+          landscape: clip.landscape === 'crop' || clip.landscape === 'blur' ? (clip.landscape as 'crop' | 'blur') : undefined,
           crop: cleanCrop(clip.crop), place: cleanPlace(clip.place),
           transition: clip.transition,
           captionTexts: Array.isArray(clip.captionTexts) ? (clip.captionTexts as unknown[]).filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim().slice(0, 140)).slice(0, 4) : undefined,

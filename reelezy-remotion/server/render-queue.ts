@@ -25,6 +25,7 @@ type ClipInput = {
   speed?: number;
   fit?: string;
   letterbox?: boolean;
+  landscape?: 'crop' | 'blur';
   rotate?: number;
   flipH?: boolean;
   flipV?: boolean;

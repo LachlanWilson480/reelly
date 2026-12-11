@@ -15,7 +15,7 @@ const supabaseAdmin = createClient(
 )
 
 type ClipTrim = { trimStart?: number; trimLength?: number; duration?: number }
-type ClipSetting = { crop?: { x?: unknown; y?: unknown; w?: unknown; h?: unknown }; place?: { x?: unknown; y?: unknown; s?: unknown }; appearance?: { touchUp?: unknown; light?: unknown; look?: unknown }; muted?: boolean; volume?: number; fit?: 'crop' | 'cover' | 'contain'; position?: string; speed?: number; filter?: string; rotate?: number; flipH?: boolean; flipV?: boolean; letterbox?: boolean }
+type ClipSetting = { crop?: { x?: unknown; y?: unknown; w?: unknown; h?: unknown }; place?: { x?: unknown; y?: unknown; s?: unknown }; appearance?: { touchUp?: unknown; light?: unknown; look?: unknown }; muted?: boolean; volume?: number; fit?: 'crop' | 'cover' | 'contain'; position?: string; speed?: number; filter?: string; rotate?: number; flipH?: boolean; flipV?: boolean; letterbox?: boolean; landscape?: string }
 
 const BASIC_CAP_MIN = 25
 const PRO_CAP_MIN = 25
@@ -259,6 +259,8 @@ export async function POST(req: NextRequest) {
         flipH: setting.flipH,
         flipV: setting.flipV,
         letterbox: setting.letterbox,
+        // How a landscape clip fills a portrait video: crop (follow the person), blur (blurred bars) or bars
+        landscape: setting.letterbox && ['crop', 'blur', 'bars'].includes(String(setting.landscape)) ? setting.landscape : undefined,
         // The part of the picture the person kept (shares of width and height). The render server checks it again.
         crop: setting.crop && typeof setting.crop === 'object' && [setting.crop.x, setting.crop.y, setting.crop.w, setting.crop.h].every((v) => typeof v === 'number' && Number.isFinite(v))
           ? { x: Number(setting.crop.x), y: Number(setting.crop.y), w: Number(setting.crop.w), h: Number(setting.crop.h) }
