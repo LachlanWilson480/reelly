@@ -14,6 +14,7 @@ import CollapsibleBox, { BoxOpenContext } from '@/components/CollapsibleBox'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { uploadToStorage } from '@/lib/storageUpload'
 import Sidebar from '@/components/Sidebar'
 import { useParams } from 'next/navigation'
 import JSZip from 'jszip'
@@ -728,10 +729,26 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
   const lastSyncRef = useRef<Record<string, number>>({})
   // Our own volume control, used where the browser ignores the normal one (see setMediaLevel)
   const audioRef = useRef<PreviewAudio>({ ctx: null, gains: new WeakMap() })
+  const unlockedRef = useRef<WeakSet<HTMLMediaElement>>(new WeakSet())
   const setLevel = (el: HTMLMediaElement | null | undefined, level: number) => setMediaLevel(audioRef.current, el, level)
   // The volume control only makes sound once a tap has woken it, so every tap wakes it
   useEffect(() => {
-    const wake = () => { const c = audioRef.current.ctx; if (c && c.state !== 'running') void c.resume().catch(() => {}) }
+    // iPhones also only let a sound play if it was first started by a tap. The voiceover under the line when Play is
+    // tapped gets that, but one further along starts later on its own and stayed silent. So every tap also starts and
+    // straight away stops each sound that has not had a tap yet (too short to hear), which lets it play later.
+    const wake = () => {
+      const c = audioRef.current.ctx; if (c && c.state !== 'running') void c.resume().catch(() => {})
+      if (latest.current?.recording) return
+      Object.values(audioEls.current).forEach((el) => {
+        if (!el || !el.paused || unlockedRef.current.has(el)) return
+        unlockedRef.current.add(el)
+        try {
+          const p = el.play()
+          el.pause()
+          if (p) void p.catch(() => {})
+        } catch {}
+      })
+    }
     document.addEventListener('pointerdown', wake, true)
     document.addEventListener('touchend', wake, true)
     // The control is left running when the preview goes: a video wired to it can never be wired to another one
@@ -1071,7 +1088,10 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
         stopTracks()
         const out = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || 'audio/webm' })
         const secs = Math.max(0.3, (uploadStamp() - recWallRef.current) / 1000)
-        if (out.size > 0) onAddTake(out, recStartRef.current, secs)
+        // iPhones sometimes hand back an empty recording (the microphone never really started), which then played as
+        // silence. Say so instead of adding a silent voiceover.
+        if (out.size >= 1000) onAddTake(out, recStartRef.current, secs)
+        else setMicError('That recording came out empty, the microphone did not start. Tap Record to try again.')
       }
       recorderRef.current = rec
       pauseTakes()
@@ -1087,7 +1107,8 @@ function EditorPreviewInner({ mobile, panelOpen, onClipIndex, screenText, clipOp
         recWallRef.current = uploadStamp()
         const t0 = performance.now()
         setPromptClock({ start: t0, now: t0 })
-        rec.start()
+        // Ask for the sound every half second rather than all at the end: iPhones are more reliable that way
+        try { rec.start(500) } catch { rec.start() }
       }
       ;[vidA.current, vidB.current].forEach((p) => p?.addEventListener('playing', begin, { once: true }))
       window.setTimeout(begin, 1500)
@@ -5725,7 +5746,7 @@ export default function DashboardPage() {
     setClipUploadStatus((prev) => ({ ...prev, [key]: 'uploading' }))
     const safeName = file.name.replace(/[^\w.-]+/g, '_')
     const path = path0 || `${userId}/drafts/${kind === 'u' ? 'upload' : 'ai'}-${idx}-${Date.now()}-${safeName}`
-    const p: Promise<string | null> = supabase.storage.from('video-uploads').upload(path, file)
+    const p: Promise<string | null> = uploadToStorage('video-uploads', path, file)
       .then(({ error }) => {
         const latest = clipUploadPromises.get(key) === p
         if (error) {
@@ -6064,7 +6085,7 @@ export default function DashboardPage() {
           path = knownPath || `${userId}/${Date.now()}-step${stepIndex}-${file.name}`
           if (!knownPath) {
             if (file && file.size > 500 * 1024 * 1024) throw new Error(`${file.name} is too large. Max file size is 500MB.`)
-            const { error } = await supabase.storage.from("video-uploads").upload(path, file)
+            const { error } = await uploadToStorage("video-uploads", path, file)
             if (error) throw new Error(`Upload failed: ${error.message}`)
           }
         } else if (stepUploadPaths[stepIndex]) {
@@ -6123,7 +6144,7 @@ export default function DashboardPage() {
         musicPath = (inFlightMusic ? await inFlightMusic : null) || assetPaths.m || null
         if (!musicPath) {
           const mPath = `${userId}/music-${Date.now()}-${musicFile.name.replace(/[^\w.-]+/g, '_')}`
-          const { error: musicError } = await supabase.storage.from('video-uploads').upload(mPath, musicFile)
+          const { error: musicError } = await uploadToStorage('video-uploads', mPath, musicFile)
           if (!musicError) musicPath = mPath
         }
       }
@@ -6323,7 +6344,7 @@ export default function DashboardPage() {
           path = knownPath || `${userId}/${Date.now()}-${file.name}`
           if (!knownPath) {
             if (file && file.size > 500 * 1024 * 1024) throw new Error(`${file.name} is too large. Max file size is 500MB.`)
-            const { error } = await supabase.storage.from('video-uploads').upload(path, file)
+            const { error } = await uploadToStorage('video-uploads', path, file)
             if (error) throw new Error(`Upload failed: ${error.message}`)
           }
         } else if (uploadSlotPaths[slotId]) {
@@ -6380,7 +6401,7 @@ export default function DashboardPage() {
         musicPath = (inFlightMusic ? await inFlightMusic : null) || assetPaths.m || null
         if (!musicPath) {
           const mPath = `${userId}/music-${Date.now()}-${musicFile.name.replace(/[^\w.-]+/g, '_')}`
-          const { error: musicError } = await supabase.storage.from('video-uploads').upload(mPath, musicFile)
+          const { error: musicError } = await uploadToStorage('video-uploads', mPath, musicFile)
           if (!musicError) musicPath = mPath
         }
       }
@@ -6695,7 +6716,7 @@ export default function DashboardPage() {
 
     try {
       const path = `${userId}/${Date.now()}-extract-source-${file.name}`
-      const { error: uploadError } = await supabase.storage.from('video-uploads').upload(path, file)
+      const { error: uploadError } = await uploadToStorage('video-uploads', path, file)
       if (uploadError) throw new Error(uploadError.message)
 
       const startRes = await authFetch('/api/extract-audio', {

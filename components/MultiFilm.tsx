@@ -5,6 +5,7 @@ import { type CaptionLayers } from '@/lib/captionLayers'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { uploadToStorage } from '@/lib/storageUpload'
 import { authFetch } from '@/lib/authFetch'
 import CameraControls from '@/components/CameraControls'
 import { LibraryPicker, SaveToLibraryButton } from '@/components/ClipLibrary'
@@ -426,8 +427,8 @@ export default function MultiFilm(p: Props) {
     const path = `${userId}/film/multi-${stampRef.current}-${seqRef.current++}.${clip.ext}`
     patchClip(key, clip.id, { status: 'uploading' })
     for (let attempt = 0; attempt < 3; attempt++) {
-      const { data, error } = await supabase.storage.from('video-uploads').upload(path, clip.blob, { contentType: clip.type, upsert: true })
-      if (!error && data) { patchClip(key, clip.id, { status: 'done', path: data.path }); return }
+      const { error } = await uploadToStorage('video-uploads', path, clip.blob, { contentType: clip.type, upsert: true })
+      if (!error) { patchClip(key, clip.id, { status: 'done', path }); return }
       await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)))
     }
     patchClip(key, clip.id, { status: 'error' })
