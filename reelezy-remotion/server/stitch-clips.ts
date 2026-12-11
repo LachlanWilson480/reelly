@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { steadyFilter } from './stabilize';
 
 const execFileAsync = promisify(execFile);
 const FFMPEG_PATH = process.env.FFMPEG_PATH || `${process.env.HOME}/bin/ffmpeg`;
@@ -27,6 +28,8 @@ type ClipInput = {
   // The 'appearance' look: skin smoothing and low light lift (0 to 100 each) and a colour look
   appearance?: { touchUp?: number; light?: number; look?: string };
   transition?: string; // transition INTO this clip from previous
+  // Steady shaky handheld footage before anything else is done to the picture
+  steady?: boolean;
   // The part of the picture to keep, as shares of the width and height (0 to 1). The kept part is fitted
   // inside the frame without stretching.
   crop?: { x: number; y: number; w: number; h: number };
@@ -233,8 +236,13 @@ export async function stitchClips(
 
     // A clip moved or zoomed on the preview needs its real size to be placed exactly
     const size = cleanPlace(clip.place) ? await getDisplaySize(clip.localPath) : null;
-    const vf = buildVideoFilter(clip, outputWidth, outputHeight, size);
+    let vf = buildVideoFilter(clip, outputWidth, outputHeight, size);
     const trimStart = clip.trimStart ?? 0;
+    if (clip.steady) {
+      console.info(`Steadying clip ${i + 1}/${clips.length}`);
+      const st = await steadyFilter(clip.localPath, trimStart, clip.trimLength);
+      if (st) { cleanups.push(st.cleanup); vf = vf ? `${st.filter},${vf}` : st.filter; }
+    }
     const speed = Math.min(8, Math.max(0.25, clip.speed ?? 1));
     const volume = clip.volume ?? 1;
 

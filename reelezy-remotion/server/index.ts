@@ -63,7 +63,7 @@ function setupApp() {
 
   app.post("/renders", async (req, res) => {
     try {
-      const { clips, musicSrc, voiceovers, originalVolume, musicVolume, musicStart, captionScript, outputOrientation, resolution, cutDeadSpace, captionStyle, captionTextOnly, customCaptions, overlay, overlays, userId, renderId, watermark, callbackUrl } = req.body;
+      const { clips, musicSrc, voiceovers, originalVolume, musicVolume, musicStart, captionScript, outputOrientation, resolution, cutDeadSpace, steady, captionStyle, captionTextOnly, customCaptions, overlay, overlays, userId, renderId, watermark, callbackUrl } = req.body;
 
       if (!Array.isArray(clips) || clips.length === 0) {
         res.status(400).json({ error: "clips array is required" });
@@ -152,6 +152,7 @@ function setupApp() {
         outputWidth,
         outputHeight,
         cutDeadSpace: cutDeadSpace === true,
+        steady: steady === true,
         crf,
         captionStyle: normalizedCaptionStyle,
         captionTextOnly: captionTextOnly === true,

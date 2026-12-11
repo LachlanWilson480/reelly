@@ -2935,6 +2935,8 @@ export default function DashboardPage() {
   const [uploadLandscapeSlots, setUploadLandscapeSlots] = useState<Set<number>>(new Set())
   const [uploadAddCaptions, setUploadAddCaptions] = useState(true)
   const [cutDeadSpace, setCutDeadSpace] = useState(true)
+  // Steady shaky handheld footage when the video is made
+  const [steady, setSteady] = useState(true)
   // A voiceover switches Cut silences off, unless the person has switched it back on while they had a voiceover
   const [trimKeptOn, setTrimKeptOn] = useState(false)
   const [showUploadSpeechWarning, setShowUploadSpeechWarning] = useState(false)
@@ -4528,6 +4530,13 @@ export default function DashboardPage() {
             )}
           </span>
         </label>
+        <label className="vs-st" style={{ minHeight: 56, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', background: steady ? 'rgba(255,106,77,0.08)' : 'var(--card-bg)', border: steady ? '2px solid var(--coral)' : '1px solid var(--line)', borderRadius: 4, padding: '10px 14px', marginTop: 4 }}>
+          <input type="checkbox" checked={steady} onChange={(e) => setSteady(e.target.checked)} />
+          <span style={{ fontSize: 13, fontWeight: 600, color: steady ? 'var(--coral)' : 'var(--ink)' }}>
+            Steady shaky footage
+            <span style={{ display: 'block', fontSize: 11, fontWeight: 400, color: 'var(--text-muted)', marginTop: 2 }}>Smooths out the wobble from filming with one hand. Zooms in slightly to hide the edges. Adds a little time to making the video.</span>
+          </span>
+        </label>
       </div>
     )
   }
@@ -4856,7 +4865,7 @@ export default function DashboardPage() {
   }
 
   const renderVideoSettings = (m: 'upload' | 'ai') => (
-    <CollapsibleBox title="Video settings" summary={[(m === 'ai' ? aiResolution : uploadResolution) === '4k' ? '4K' : '1080p', cutDeadSpace ? 'Cuts silences' : ''].filter(Boolean).join(' · ')}>
+    <CollapsibleBox title="Video settings" summary={[(m === 'ai' ? aiResolution : uploadResolution) === '4k' ? '4K' : '1080p', cutDeadSpace ? 'Cuts silences' : '', steady ? 'Steadies footage' : ''].filter(Boolean).join(' · ')}>
       {renderVideoSettingsBody(m)}
     </CollapsibleBox>
   )
@@ -5787,7 +5796,7 @@ export default function DashboardPage() {
     addCaptions: kind === 'upload' ? uploadAddCaptions : aiAddCaptions,
     captionOwn: kind === 'upload' ? uploadCaptionOwn : aiCaptionOwn,
     captionPreset, captionLayers, captionFontFamily, captionFontSize, captionColor, captionBold, captionItalic, captionUnderline,
-    captionPosition, captionBorderColor, captionBg, cutDeadSpace, originalVolPick,
+    captionPosition, captionBorderColor, captionBg, cutDeadSpace, steady, originalVolPick,
     musicName: libraryMusicName || musicFile?.name || null,
     musicExtracted: !!extractedMusicPath,
     logoOverlays: overlays.map((o) => !!o.isLogo),
@@ -5943,6 +5952,7 @@ export default function DashboardPage() {
           outputOrientation,
           resolution: aiResolution,
           cutDeadSpace: cutDeadSpace && aiCaps.length === 0,
+          steady,
           customCaptions: aiCaps,
           customCaptionStyle,
           overlays: overlayPayload,
@@ -6180,7 +6190,7 @@ export default function DashboardPage() {
       const res = await authFetch('/api/render-video', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, clipPaths, captionStyle, captionTextOnly: uploadTextActive && !uploadSpeechActive, musicPath, voiceovers, originalVolume: originalVol, musicVolume: musicVol, musicStart, captionScript: voiceScript?.lines?.join('\n') || undefined, musicUrl: libraryMusicUrl, musicTrackId: libraryMusicId || undefined, speechClipIndices: speechIndices, clipSettings, clipTexts, outputOrientation, clipTrims, resolution: uploadResolution, ideaId: filmCtx?.ideaId ?? null, ideaSource: filmCtx?.source ?? 'upload', ideaTitle: filmCtx?.title ?? null, ideaCaption: filmCtx?.caption ?? null, ideaTags: filmCtx?.tags ?? null, cutDeadSpace: cutDeadSpace && uploadCaps.length === 0, customCaptions: uploadCaps, customCaptionStyle, overlays: overlayPayload, appearance: appearancePayload, madeWithBadge, editorState: editorStateFor('upload'), replacesRenderId: editingRender && clipPaths.some((cp) => editingRender.paths.includes(cp)) ? editingRender.id : undefined }),
+        body: JSON.stringify({ userId, clipPaths, captionStyle, captionTextOnly: uploadTextActive && !uploadSpeechActive, musicPath, voiceovers, originalVolume: originalVol, musicVolume: musicVol, musicStart, captionScript: voiceScript?.lines?.join('\n') || undefined, musicUrl: libraryMusicUrl, musicTrackId: libraryMusicId || undefined, speechClipIndices: speechIndices, clipSettings, clipTexts, outputOrientation, clipTrims, resolution: uploadResolution, ideaId: filmCtx?.ideaId ?? null, ideaSource: filmCtx?.source ?? 'upload', ideaTitle: filmCtx?.title ?? null, ideaCaption: filmCtx?.caption ?? null, ideaTags: filmCtx?.tags ?? null, cutDeadSpace: cutDeadSpace && uploadCaps.length === 0, steady, customCaptions: uploadCaps, customCaptionStyle, overlays: overlayPayload, appearance: appearancePayload, madeWithBadge, editorState: editorStateFor('upload'), replacesRenderId: editingRender && clipPaths.some((cp) => editingRender.paths.includes(cp)) ? editingRender.id : undefined }),
       })
 
       const data = await res.json()
@@ -6239,7 +6249,7 @@ export default function DashboardPage() {
       overlays?: { path: string; kind: 'image' | 'video'; x: number; y: number; size: number; start: number; end: number | null; cl?: number; cr?: number; ct?: number; cb?: number }[]
       appearance?: AppearanceSettings | null; madeWithBadge?: boolean; resolution?: 'high' | 'low' | '4k'; cutDeadSpace?: boolean; outputOrientation?: string | null
       ideaId?: string | null; ideaSource?: string | null
-      editor?: { addCaptions?: boolean; captionOwn?: boolean; captionPreset?: string; captionLayers?: CaptionLayers; captionFontFamily?: string; captionFontSize?: number | string; captionColor?: string; captionBold?: boolean | null; captionItalic?: boolean; captionUnderline?: boolean; captionPosition?: 'bottom' | 'top' | 'center'; captionBorderColor?: string; captionBg?: string | null; cutDeadSpace?: boolean; originalVolPick?: number | null; musicName?: string | null; musicExtracted?: boolean; logoOverlays?: boolean[] } | null
+      editor?: { addCaptions?: boolean; captionOwn?: boolean; captionPreset?: string; captionLayers?: CaptionLayers; captionFontFamily?: string; captionFontSize?: number | string; captionColor?: string; captionBold?: boolean | null; captionItalic?: boolean; captionUnderline?: boolean; captionPosition?: 'bottom' | 'top' | 'center'; captionBorderColor?: string; captionBg?: string | null; cutDeadSpace?: boolean; steady?: boolean; originalVolPick?: number | null; musicName?: string | null; musicExtracted?: boolean; logoOverlays?: boolean[] } | null
     }
     const p = row?.project as Saved | null | undefined
     if (error || !row || !p || !Array.isArray(p.clipPaths) || p.clipPaths.length === 0) {
@@ -6375,6 +6385,7 @@ export default function DashboardPage() {
       if (ed.captionBorderColor) setCaptionBorderColor(ed.captionBorderColor)
       if (ed.captionBg !== undefined) setCaptionBg(ed.captionBg)
       setCutDeadSpace(typeof ed.cutDeadSpace === 'boolean' ? ed.cutDeadSpace : !!p.cutDeadSpace)
+      setSteady(ed.steady !== false)
       if (p.resolution) setUploadResolution(p.resolution)
       setMadeWithBadge(p.madeWithBadge !== false)
       setAppearance(p.appearance || { touchUp: 0, light: 0, look: 'none' })
@@ -6585,6 +6596,7 @@ export default function DashboardPage() {
         .vs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
         .vs-grid .vs-q { grid-column: 1 / 3; }
         .vs-grid .vs-t { grid-column: 3; }
+        .vs-grid .vs-st { grid-column: 1 / -1; }
         @media (max-width: 640px) {
           .vs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .vs-grid .vs-q { grid-column: 1 / 3; }

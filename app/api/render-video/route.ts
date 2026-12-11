@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     const rl = await rateLimit(`render:${userId}`, 30, 60000)
     if (!rl.allowed) return NextResponse.json({ error: 'Too many requests. Please wait a moment.' }, { status: 429 })
 
-    const { clipPaths, musicPath, voiceovers, originalVolume, musicVolume, musicStart, captionScript, musicUrl: directMusicUrl, musicTrackId, clipTrims, clipSettings, clipTexts, outputOrientation, resolution, cutDeadSpace, captionStyle, captionTextOnly, customCaptions, customCaptionStyle, overlay: rawOverlay, overlays: rawOverlays, madeWithBadge, appearance: rawAppearance, perClipTransitions, ideaSource, ideaId, ideaTitle, ideaCaption, ideaTags, editorState, replacesRenderId, speechClipIndices: rawSpeechIndices } = await req.json()
+    const { clipPaths, musicPath, voiceovers, originalVolume, musicVolume, musicStart, captionScript, musicUrl: directMusicUrl, musicTrackId, clipTrims, clipSettings, clipTexts, outputOrientation, resolution, cutDeadSpace, steady, captionStyle, captionTextOnly, customCaptions, customCaptionStyle, overlay: rawOverlay, overlays: rawOverlays, madeWithBadge, appearance: rawAppearance, perClipTransitions, ideaSource, ideaId, ideaTitle, ideaCaption, ideaTags, editorState, replacesRenderId, speechClipIndices: rawSpeechIndices } = await req.json()
 
     if (!clipPaths || clipPaths.length === 0) {
       return NextResponse.json({ error: 'No clips provided' }, { status: 400 })
@@ -355,6 +355,7 @@ export async function POST(req: NextRequest) {
         outputOrientation,
         resolution,
         cutDeadSpace: cutDeadSpace === true,
+        steady: steady === true,
         captionStyle: captionStyle || null,
         captionTextOnly: captionTextOnly === true,
         // The first is also sent on its own so a server that has not updated yet still shows it

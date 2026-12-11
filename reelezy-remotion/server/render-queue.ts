@@ -31,6 +31,7 @@ type ClipInput = {
   captionTexts?: string[];
   crop?: { x: number; y: number; w: number; h: number };
   place?: { x: number; y: number; s: number };
+  steady?: boolean;
 };
 
 type CaptionStyle = {
@@ -59,6 +60,8 @@ type JobData = {
   outputWidth: number;
   outputHeight: number;
   cutDeadSpace?: boolean;
+  // Steady shaky handheld clips
+  steady?: boolean;
   crf?: number;
   captionStyle?: CaptionStyle | null;
   captionTextOnly?: boolean;
@@ -187,7 +190,7 @@ export const makeRenderQueue = ({
       setProgress(jobId, 40, job.data, cancel);
       console.info(`[${jobId}] Step 3: stitching clips`);
       const { httpUrl, cleanup: stitchCleanup, clipSpans } = await stitchClips(
-        readyClips,
+        job.data.steady ? readyClips.map((c) => ({ ...c, steady: true })) : readyClips,
         musicSrc, // mixed in here so the music is not lost when captions are on
         outputWidth,
         outputHeight,
