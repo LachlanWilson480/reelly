@@ -47,7 +47,7 @@ export default function SignupsPanel() {
     <div>
       <h2 style={{ ...sectionTitle, marginBottom: 8 }}>Sign-ups</h2>
       <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 20px', lineHeight: 1.5 }}>
-        Where new accounts come from. &quot;How they heard&quot; is the answer on the sign-up page. &quot;Signed up from&quot; is the page or website they first arrived from, such as a reel ideas page, a free tool, or google.com. Accounts made before this was added show as not answered.
+        Where new accounts come from. &quot;How they heard&quot; is the answer on the sign-up page. &quot;Signed up from&quot; is the page or website they first arrived from, such as a reel ideas page, a free tool, or google.com. Counting starts from 11 Dec 2026. Earlier accounts are hidden here (not deleted), apart from your own and your testers'.
       </p>
       {api.error && <Notice message={{ text: api.error, bad: true }} />}
       {!d && !api.error && <p style={{ fontSize: 14, color: 'var(--text-muted)' }}>Loading…</p>}
